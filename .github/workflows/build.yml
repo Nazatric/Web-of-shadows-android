@@ -188,6 +188,14 @@ jobs:
             > android/app/src/main/assets/wos-expected-xex.sha256
           (cd android && ../scripts/ci/annotate.sh gradle --no-daemon \
             :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease)
+          # The reader's tests are the evidence that the extraction a player relies on works; a run
+          # where Gradle found no tests would be silent, so the count is read from the results.
+          results=android/app/build/test-results/testDebugUnitTest
+          count="$(grep -h -o 'tests="[0-9]*"' "$results"/TEST-*.xml | grep -o '[0-9]\+' \
+                   | awk '{sum += $1} END {print sum + 0}')"
+          echo "XboxIsoExtractorTest: $count test(s) ran"
+          echo "XboxIsoExtractor: $count test(s) ran" >> "$GITHUB_STEP_SUMMARY"
+          [ "$count" -ge 7 ]
 
       - name: Build the port sources only
         if: steps.game.outputs.game != 'present'
@@ -220,6 +228,14 @@ jobs:
           (cd android && ../scripts/ci/annotate.sh gradle --no-daemon \
             :app:testDebugUnitTest :app:assembleDebug)
           test -f android/app/build/outputs/apk/debug/app-debug.apk
+          # The reader's tests are the evidence that the extraction a player relies on works; a run
+          # where Gradle found no tests would be silent, so the count is read from the results.
+          results=android/app/build/test-results/testDebugUnitTest
+          count="$(grep -h -o 'tests="[0-9]*"' "$results"/TEST-*.xml | grep -o '[0-9]\+' \
+                   | awk '{sum += $1} END {print sum + 0}')"
+          echo "XboxIsoExtractorTest: $count test(s) ran"
+          echo "XboxIsoExtractor: $count test(s) ran" >> "$GITHUB_STEP_SUMMARY"
+          [ "$count" -ge 7 ]
 
       - name: Package
         shell: bash
