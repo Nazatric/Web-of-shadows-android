@@ -3,7 +3,7 @@
 Status vocabulary: **NOT STARTED** → **IN PROGRESS** → **IMPLEMENTED** (code written) →
 **BUILD VERIFIED** (compiled and linked by CI) → **TEST VERIFIED** (ran, and its checks passed);
 **BLOCKED** (with the blocker in BLOCKERS.md). Nothing is marked beyond what was actually
-observed. Last updated: 2026-12-01, after CI run 46663776776 (commit `df285e4`): every job green,
+observed. Last updated: 2026-12-01, after CI run 46672785094 (commit `30f22bd`): every job green,
 and the first run in which the title was linked - codegen ran on the owner's `default.xex` and
 both the APK and the EXE built with the recompiled game inside.
 
@@ -20,7 +20,7 @@ both the APK and the EXE built with the recompiled game inside.
 | First run on the phone | The player chooses their own ISO, the app extracts it into private storage and plays from there. **Run by the owner on a device** with the shell APK and a real ISO: the picker, the extraction and the installed-game detection worked (the launcher showed "Ready to play" with the game folder, and Play disabled only because that build held no game code) |
 | Codegen | **TEST VERIFIED** on the real executable: `rexglue codegen wos_manifest.toml` ran on the owner's `default.xex` (14.5 MB, Title ID 41560815) in CI on Linux x64 (the Android job) and on Windows (the Windows job's own tool build), in 16 s each, and its output compiled for arm64 Android and Windows x64 |
 | Windows x64 | The **title-linked EXE builds** (clang 22, Ninja, D3D12 renderer; run 46663776776) and is packaged with the SDK's modules in `…-Windows-x64` (91 MB). Not yet run on a desktop |
-| CI/CD | Green on every job at `df285e4` (tests, host codegen tool, Android with the title, Windows with the title, checksums); failures surface as step annotations, which is how this sandbox reads them |
+| CI/CD | Green on every job at `30f22bd` (tests, host codegen tool, Android with the title, Windows with the title, checksums); failures surface as step annotations, which is how this sandbox reads them. Note: each run signs with a fresh debug key (no `ANDROID_KEYSTORE_*` secret), so an update does not install over the previous APK; a keystore in the secrets fixes that |
 
 ## Tasks
 
@@ -97,7 +97,8 @@ both the APK and the EXE built with the recompiled game inside.
 | 46645709097 | c1a131a | **all six jobs ✓** (Android with the test-count guard) |
 | 46659166568 | 2aaac8e | Android ✗, Windows ✗ (the other jobs ✓) | **the first title build**: codegen ran on the owner's `default.xex` on both (16 s), and the generated code compiled - then `src/main.cpp`, which only the title-linked target has and which had therefore never been compiled, failed: `WOS_GAME_TITLE` was defined on `wos_common` only, and on Android `SDL3/SDL_main.h` was not on the include path (the host never links SDL3, so it had none of SDL's include directories) |
 | 46663776776 | df285e4 | **all six jobs ✓, title linked**: the APK (57.6 MB) and the EXE (91 MB) built with the recompiled game | — |
-| 46668955326 | 0a94168 | host-tool job ✗ (a runner-side apt connection failure for one package, `security.ubuntu.com`), Android ✓ and Windows ✓ with the title | the Package step's new annotation lists the APK's contents: `libmain.so`, `libSDL3rd.so`, `libc++_shared.so`, every SDK module (`librexgpu-xenos-vulkanrd.so`, `librexhidrd.so`, `librexui-sdl3rd.so`, …) and `assets/wos-expected-xex.sha256` - so the game's runtime modules are in the APK. The apt step now retries (`build-host-tool.sh`) | the Android job now fails when Gradle reports fewer than seven tests, so a skipped test task cannot pass for free; Windows x64 ✓ too (the run finished all six jobs green)
+| 46668955326 | 0a94168 | host-tool job ✗ (a runner-side apt connection failure for one package, `security.ubuntu.com`), Android ✓ and Windows ✓ with the title | the Package step's new annotation lists the APK's contents: `libmain.so`, `libSDL3rd.so`, `libc++_shared.so`, every SDK module (`librexgpu-xenos-vulkanrd.so`, `librexhidrd.so`, `librexui-sdl3rd.so`, …) and `assets/wos-expected-xex.sha256` - so the game's runtime modules are in the APK. The apt step now retries (`build-host-tool.sh`) |
+| 46672785094 | 30f22bd | **all six jobs ✓, title linked**, the third APK and EXE in a row with the recompiled game | the artefacts to install: `Spiderman-Web-Of-Shadows-Android-ARM64` (57.6 MB) and `…-Windows-x64` (91 MB) | the Android job now fails when Gradle reports fewer than seven tests, so a skipped test task cannot pass for free; Windows x64 ✓ too (the run finished all six jobs green)
 
 Cancelled runs (`46617355436`, `46620096578`) were superseded by the next push; the workflow
 cancels what a newer commit replaces.
