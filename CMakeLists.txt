@@ -80,7 +80,8 @@ endif ()
 
 string(TOUPPER "${WOS_GAME_NAME}" WOS_GAME_NAME_UPPER)
 string(REGEX REPLACE "[^A-Z0-9]" "_" WOS_GAME_NAME_IDENT "${WOS_GAME_NAME_UPPER}")
-string(REPLACE "_" " " WOS_GAME_TITLE "${WOS_GAME_NAME_IDENT}")
+# The window and app name keeps the game name's spelling; only the artifact name is folded.
+string(REPLACE "-" " " WOS_GAME_TITLE "${WOS_GAME_NAME}")
 
 # ---------------------------------------------------------------------------
 # Port sources, compiled into the host. OBJECT and never STATIC: the linker takes an object out of

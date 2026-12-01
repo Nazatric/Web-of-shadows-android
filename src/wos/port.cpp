@@ -69,11 +69,9 @@ std::span<const rex::CLIAction> Port::Actions() const { return kActions; }
 
 rex::Result<void> Port::Action(const rex::CLIActionHit& hit) {
   if (hit.action.name == kActionHostRoot) {
-    paths_.app_root = hit.option.value ? std::filesystem::u8path(*hit.option.value)
-                                       : std::filesystem::path{};
+    paths_.app_root = hit.option.value ? std::filesystem::path(*hit.option.value) : std::filesystem::path{};
   } else if (hit.action.name == kActionHostGame) {
-    paths_.game_root = hit.option.value ? std::optional<std::filesystem::path>(
-                                             std::filesystem::u8path(*hit.option.value))
+    paths_.game_root = hit.option.value ? std::optional<std::filesystem::path>(std::filesystem::path(*hit.option.value))
                                        : std::nullopt;
   } else {
     return rex::Err<void>(rex::ErrorCategory::kConfig,
@@ -97,7 +95,7 @@ void Port::RegisterModules(std::vector<rex::IModule*>& modules) {
 }
 
 rex::Result<void> Port::Init(rex::ui::IUISystem& ui) {
-  const rex::OverlayConfig overlays[] = {
+  const rex::ui::OverlayConfig overlays[] = {
       {touch::kOverlayName, rex::KeyChord{}, &touch::TouchOverlay::Create},
   };
   if (auto added = ui.AddOverlays(overlays); !added) {
