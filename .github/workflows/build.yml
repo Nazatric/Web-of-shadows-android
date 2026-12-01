@@ -68,7 +68,7 @@ jobs:
           fi
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -77,6 +77,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
+          # SDL's android-project (inside the SDK's SDL3 submodule) ships a wrapper jar that is
+          # not ours to validate; this project has no wrapper of its own.
+          validate-wrappers: false
 
       - name: Set up the Android SDK and NDK
         uses: android-actions/setup-android@v3
@@ -186,6 +189,14 @@ jobs:
     name: Windows x64 EXE
     runs-on: windows-latest
     steps:
+      - name: Git settings (LF working tree, long paths)
+        shell: bash
+        run: |
+          # The SDK patch series is LF; the runner's autocrlf=true would turn the checked out
+          # files into CRLF and git apply would refuse every hunk.
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -295,13 +306,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: artifacts
       - name: SHA-256 of every file
         run: |
-          cd artifacts
+          mkdir -p artifacts && cd artifacts
           : > SHA256SUMS.txt
           for dir in */; do
+            [ -d "$dir" ] || continue
             find "$dir" -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum >> SHA256SUMS.txt
           done
           cat SHA256SUMS.txt
