@@ -3,7 +3,8 @@
 # GitHub error annotations. Annotations are readable through the API without the raw job log,
 # which keeps the feedback loop short when the log itself is out of reach.
 #
-# Up to 10 annotations (the per-step cap), each one an error line joined with the line after it.
+# Up to 10 annotations (the per-step cap): compiler and CMake errors first, each one joined with
+# the line after it.
 set -uo pipefail
 
 log="${WOS_CI_LOG:-/tmp/wos-step.log}"
@@ -14,8 +15,16 @@ if [ "$status" -eq 0 ]; then
 fi
 
 echo "--- exited with $status; error lines follow as annotations ---"
-grep -n -E "CMake Error|error:|FAILED:|Error:|fatal error|undefined reference|No such file|not found|Could NOT|What went wrong|Execution failed|Exception" "$log" \
-  | grep -v -E "Werror|-Wno-error|warning:" | head -n 10 > /tmp/wos-errors.txt || true
+
+all=/tmp/wos-errors-all.txt
+priority='error:|CMake Error|fatal error|What went wrong|Execution failed'
+# Configure probes ("Looking for x - not found") are not errors; keep the lines that are.
+grep -n -E "CMake Error|error:|FAILED:|fatal error|undefined reference|No such file|Could NOT|What went wrong|Execution failed|Exception|Error: " "$log" \
+  | grep -v -E "Werror|-Wno-error|warning:|Looking for|- not found|Check if compiler|Checks for working|Detecting" > "$all" || true
+{
+  grep -E "$priority" "$all" || true
+  grep -v -E "$priority" "$all" || true
+} | awk '!seen[$0]++' | head -n 10 > /tmp/wos-errors.txt || true
 
 n=0
 while IFS= read -r entry; do

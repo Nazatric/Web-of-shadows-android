@@ -1,15 +1,17 @@
 diff --git a/cmake/rexglue_project.cmake b/cmake/rexglue_project.cmake
-index 8bba6f69..ed39928c 100644
+index 8bba6f69..fd6e26eb 100644
 --- a/cmake/rexglue_project.cmake
 +++ b/cmake/rexglue_project.cmake
-@@ -94,12 +94,21 @@ macro (rexglue_project name)
+@@ -94,12 +94,23 @@ macro (rexglue_project name)
    if (REXGLUE_RECOMP_MAX_FILE_SIZE)
      set(_rexglue_codegen_max_file_size MAX_FILE_SIZE "${REXGLUE_RECOMP_MAX_FILE_SIZE}")
    endif ()
 +  if (CMAKE_CROSSCOMPILING)
 +    if (NOT REXGLUE_HOST_TOOL)
-+      message(FATAL_ERROR "A cross build cannot run the rexglue tool it builds for the target. Set "
-+                          "REXGLUE_HOST_TOOL to a host rexglue executable.")
++      # A project that builds without the codegen step (no title yet) never runs the tool.
++      message(WARNING "A cross build cannot run the rexglue tool it builds for the target. Set "
++                      "REXGLUE_HOST_TOOL to a host rexglue executable before building a target "
++                      "that depends on codegen.")
 +    endif ()
 +    set(_rexglue_codegen_tool "${REXGLUE_HOST_TOOL}")
 +  else ()

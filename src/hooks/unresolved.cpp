@@ -28,7 +28,7 @@ namespace {
 std::mutex g_seen_mutex;
 std::unordered_set<rex::u32> g_seen;
 
-rex::PPCFunc* ResolveUnresolved(rex::u32 guest_address) {
+::PPCFunc* ResolveUnresolved(rex::u32 guest_address) {
   bool first = false;
   {
     std::lock_guard lock(g_seen_mutex);

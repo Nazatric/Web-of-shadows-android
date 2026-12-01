@@ -2,9 +2,11 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 #include <rex/logging/log_category.h>
 #include <rex/setting.h>
+#include <rex/string/text.h>
 
 #include "hooks/hooks.h"
 #include "touch/controls.h"
@@ -47,18 +49,19 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
   // Every pad, the touch pad included, feeds user 0: the game has one player.
   SetTitleDefault(settings, "hid.shared_pads", "true", false);
 
+  // Paths reach the settings as UTF-8 text, whatever the native encoding is.
   if (!paths_.app_root.empty()) {
-    SetTitleDefault(settings, "app.root", paths_.app_root.string(), true);
+    SetTitleDefault(settings, "app.root", rex::string::PathToUTF8(paths_.app_root), true);
   }
   if (paths_.game_root) {
-    SetTitleDefault(settings, "title.game_root", paths_.game_root->string(), true);
+    SetTitleDefault(settings, "title.game_root", rex::string::PathToUTF8(*paths_.game_root), true);
   } else if (auto game = DesktopGameFolder()) {
-    SetTitleDefault(settings, "title.game_root", game->string(), false);
+    SetTitleDefault(settings, "title.game_root", rex::string::PathToUTF8(*game), false);
   }
 
   REXLOG_INFO("wos: configured (game root '{}', app root '{}')",
-              paths_.game_root ? paths_.game_root->string() : std::string{"<sdk default>"},
-              paths_.app_root.empty() ? std::string{"<sdk default>"} : paths_.app_root.string());
+              paths_.game_root ? rex::string::PathToUTF8(*paths_.game_root) : std::string{"<sdk default>"},
+              paths_.app_root.empty() ? std::string{"<sdk default>"} : rex::string::PathToUTF8(paths_.app_root));
   return rex::Ok();
 }
 
@@ -80,10 +83,10 @@ rex::Result<void> Port::Action(const rex::CLIActionHit& hit) {
   // the command line: the layers are ranks, not the order of the writes.
   rex::SettingsRegistry& settings = REX_SETTINGS();
   if (!paths_.app_root.empty()) {
-    SetTitleDefault(settings, "app.root", paths_.app_root.string(), true);
+    SetTitleDefault(settings, "app.root", rex::string::PathToUTF8(paths_.app_root), true);
   }
   if (paths_.game_root) {
-    SetTitleDefault(settings, "title.game_root", paths_.game_root->string(), true);
+    SetTitleDefault(settings, "title.game_root", rex::string::PathToUTF8(*paths_.game_root), true);
   }
   return rex::Ok();
 }

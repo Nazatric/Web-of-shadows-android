@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <rex/input_keys.h>
 #include <rex/ui/ui_event.h>
 
 #include "touch/state.h"
@@ -13,7 +14,7 @@ namespace wos::touch {
 class TouchListener final : public rex::ui::IUIEventListener {
  public:
   void OnUIEvent(const rex::ui::UIEvent& event) override;
-  void OnInputEvent(rex::ui::InputEvent& event) override;
+  void OnInputEvent(rex::InputEvent& event) override;
 
  private:
   ControlState& controls_ = Controls();

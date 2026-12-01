@@ -333,8 +333,10 @@ def patch_cross_compile_host_tool():
         "    TOOL $<TARGET_FILE:rex::rexglue> ${_rexglue_codegen_max_file_size}\n",
         "  if (CMAKE_CROSSCOMPILING)\n"
         "    if (NOT REXGLUE_HOST_TOOL)\n"
-        "      message(FATAL_ERROR \"A cross build cannot run the rexglue tool it builds for the target. Set \"\n"
-        "                          \"REXGLUE_HOST_TOOL to a host rexglue executable.\")\n"
+        "      # A project that builds without the codegen step (no title yet) never runs the tool.\n"
+        "      message(WARNING \"A cross build cannot run the rexglue tool it builds for the target. Set \"\n"
+        "                      \"REXGLUE_HOST_TOOL to a host rexglue executable before building a target \"\n"
+        "                      \"that depends on codegen.\")\n"
         "    endif ()\n"
         "    set(_rexglue_codegen_tool \"${REXGLUE_HOST_TOOL}\")\n"
         "  else ()\n"

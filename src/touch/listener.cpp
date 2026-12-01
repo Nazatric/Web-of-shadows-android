@@ -42,12 +42,12 @@ void TouchListener::OnUIEvent(const rex::ui::UIEvent& event) {
   }
 }
 
-void TouchListener::OnInputEvent(rex::ui::InputEvent& event) {
+void TouchListener::OnInputEvent(rex::InputEvent& event) {
   if (event.window_width > 0 && event.window_height > 0) {
     controls_.SetWindowSize(static_cast<float>(event.window_width),
                             static_cast<float>(event.window_height));
   }
-  if (event.type == rex::ui::InputEvent::Type::kFocusLost) {
+  if (event.type == rex::InputEvent::Type::kFocusLost) {
     controls_.ReleaseAll();
   }
 }
