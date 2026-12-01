@@ -156,8 +156,12 @@ layout persistence: touch.layout (JSON string setting) ◀── LayoutToJson / 
 ```
 
 Coordinates: touch events arrive in physical pixels (window size × pixel density, as patch 0003
-computes them), the listener learns the window size from resize events, hit testing happens in
-pixels, and the overlay scales the snapshot to ImGui's logical `DisplaySize`.
+computes them), hit testing happens in pixels, and the overlay scales the snapshot to ImGui's
+logical `DisplaySize`. The window size itself comes from `IUISystem::GetWindowSize()` (patch 0010),
+which the overlay reads on every frame and pushes into the control state: the SDK's resize
+`InputEvent` goes to the input system alone and never reaches a UI listener, and a resize
+`UIEvent` carries no size, so a listener cannot learn it (the fifth device run drew nothing and
+dropped every touch for exactly that reason).
 
 ## 5. SDK patch series (`patches/rexglue-sdk/`, applied by `scripts/apply-sdk-patches.sh`)
 
@@ -172,6 +176,7 @@ pixels, and the overlay scales the snapshot to ImGui's logical `DisplaySize`.
 | 0007 | arm64 fibers | `src/base/fiber_ucontext_aarch64.{h,cpp,S}`: `GetContext`/`SetContext`/`SwapContext`/`MakeContext` on the kernel `ucontext_t` for bionic, `enable_language(ASM)` on Android, `rexbase` builds them, `fiber_posix.cpp` maps the POSIX names onto them under `REX_PLATFORM_ANDROID` |
 | 0008 | Android plain blocks | `rex::memory::AllocBlock` → `BackendAlloc` + block counter, `DeleteBlock` → counter + `free(ptr)` (no header in front of the user block, so the recompiled code and the host cannot disagree about a block's origin), `HostSize` → `malloc_usable_size`; see B-05 |
 | 0009 | Android device requirements: the three Vulkan features Mali lacks | The owner's Poco X7 Pro (Mali-G720 MC7) was refused three ways, one per run: `vertexPipelineStoresAndAtomics` (vertex shaders writing storage buffers — memory export), `fillModeNonSolid` (line/point polygon modes), and on older Mali `geometryShader` (the G720 reports it). New setting `gpu.vulkan.require_vertex_pipeline_stores_and_atomics` (`true`, **`false` on Android**); `require_fill_mode_non_solid` and `require_geometry_shader` keep `false` on macOS and now also on Android. With them off the device is accepted: memory-export writes of a vertex shader are dropped (the translator already emits none, and Xenia skips the ranges the same way — its compute-shader conversion is a TODO there), line/point modes fall back to solid fill and primitives to the conversion/expansion paths, each with a warning (the draw-time one logged once). The provider also logs the chosen device's features and limits. See B-07 |
+| 0010 | UI window size query | `IUISystem::GetWindowSize()`: the window's client area in pixels, from the state the UI system already keeps on every resize. The host's touch controls are laid out and hit-tested in that space (the SDL driver delivers touch events in pixels); the only other size the UI system exposes, `GetVideoMode()`, is the title's 1280x720, and no event that reaches a `IUIEventListener` carries the pixel size (the resize `InputEvent` is sent to the input system alone). Device run five showed the controls need it from the first frame on: `TouchOverlay::Draw` reads it every frame and keeps the control state in step |
 
 Each patch is generated from `scripts/sdk_patches/edit_sdk.py` (anchor-checked edits) by
 `scripts/sdk_patches/regenerate.sh` against the pinned commit in
