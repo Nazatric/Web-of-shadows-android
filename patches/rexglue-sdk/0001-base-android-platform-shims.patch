@@ -1,0 +1,206 @@
+diff --git a/include/rex/main_android.h b/include/rex/main_android.h
+new file mode 100644
+index 00000000..ed1e9712
+--- /dev/null
++++ b/include/rex/main_android.h
+@@ -0,0 +1,18 @@
++/**
++ * @file        main_android.h
++ * @brief       Android API level query for the runtime's dlopen'd libc/libandroid paths
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++
++#pragma once
++
++namespace rex {
++
++/**
++ * Returns the API level of the Android device the process runs on, 0 off Android.
++ */
++int GetAndroidAPILevel();
++
++}  // namespace rex
+diff --git a/src/base/CMakeLists.txt b/src/base/CMakeLists.txt
+index fec2649c..f3c56e37 100644
+--- a/src/base/CMakeLists.txt
++++ b/src/base/CMakeLists.txt
+@@ -157,6 +157,8 @@ target_include_directories(
+ 
+ if (APPLE)
+   target_link_libraries(rexbase PRIVATE pthread)
++elseif (ANDROID)
++  target_link_libraries(rexbase PRIVATE log)
+ elseif (UNIX)
+   target_link_libraries(rexbase PRIVATE pthread rt dl)
+ endif ()
+@@ -169,7 +171,7 @@ target_link_libraries(
+ 
+ if (WIN32)
+   target_link_libraries(rexbase PRIVATE winmm ws2_32)
+-else ()
++elseif (NOT ANDROID)
+   find_package(Iconv REQUIRED)
+   target_link_libraries(rexbase PUBLIC Iconv::Iconv)
+ endif ()
+diff --git a/src/base/crash_posix.cpp b/src/base/crash_posix.cpp
+index 51824a1e..a9ddf712 100644
+--- a/src/base/crash_posix.cpp
++++ b/src/base/crash_posix.cpp
+@@ -20,7 +20,11 @@
+ #include <cstring>
+ #include <format>
+ 
++#if REX_PLATFORM_ANDROID
++#include <unwind.h>
++#else
+ #include <execinfo.h>
++#endif
+ #include <pthread.h>
+ #include <signal.h>
+ #include <sys/mman.h>
+@@ -355,9 +359,36 @@ std::string_view DescribeCode(u64 address, std::span<char> out) {
+   return {out.data(), std::min(static_cast<size_t>(result.size), out.size())};
+ }
+ 
++#if REX_PLATFORM_ANDROID
++// bionic has no execinfo.h before API 33. libunwind's _Unwind_Backtrace is on every level.
++struct UnwindCapture {
++  void** frames;
++  int capacity;
++  int count = 0;
++};
++
++_Unwind_Reason_Code UnwindFrame(struct _Unwind_Context* context, void* user) {
++  auto* capture = static_cast<UnwindCapture*>(user);
++  if (capture->count >= capture->capacity) {
++    return _URC_END_OF_STACK;
++  }
++  capture->frames[capture->count++] =
++      reinterpret_cast<void*>(_Unwind_GetIP(context));
++  return _URC_NO_REASON;
++}
++
++int CaptureBacktrace(void** frames, int capacity) {
++  UnwindCapture capture{frames, capacity};
++  _Unwind_Backtrace(UnwindFrame, &capture);
++  return capture->count;
++}
++#else
++int CaptureBacktrace(void** frames, int capacity) { return backtrace(frames, capacity); }
++#endif
++
+ void LogBacktrace() {
+   void* frames[kBacktraceFrames] = {};
+-  const int count = backtrace(frames, kBacktraceFrames);
++  const int count = CaptureBacktrace(frames, kBacktraceFrames);
+   for (int i = 0; i < count; ++i) {
+     WriteBacktraceFrame(static_cast<u32>(i), reinterpret_cast<u64>(frames[i]));
+   }
+@@ -365,7 +396,7 @@ void LogBacktrace() {
+ 
+ [[nodiscard]] Result<void> InstallPlatform() {
+   void* primed = nullptr;
+-  backtrace(&primed, 1);
++  CaptureBacktrace(&primed, 1);
+   for (size_t i = 0; i < kReporterSignals.size(); ++i) {
+     struct sigaction current{};
+     if (sigaction(kReporterSignals[i], nullptr, &current) != 0) {
+diff --git a/src/base/memory_posix.cpp b/src/base/memory_posix.cpp
+index 1d7cd9f2..d9959f3b 100644
+--- a/src/base/memory_posix.cpp
++++ b/src/base/memory_posix.cpp
+@@ -55,7 +55,12 @@ static_assert(sizeof(off_t) == 8);
+ #include <dlfcn.h>
+ #include <sys/ioctl.h>
+ 
+-#include <linux/ashmem.h>
++// The kernel's <linux/ashmem.h> values, which not every NDK sysroot ships. Only the pre-API 26
++// fallback below uses them.
++#define ASHMEM_NAME_DEF "ashmem"
++#define ASHMEM_NAME_LEN 32
++#define ASHMEM_SET_NAME 0x41007701  // _IOW('A', 1, char[32])
++#define ASHMEM_SET_SIZE 0x40087703  // _IOW('A', 2, size_t)
+ 
+ #endif
+ 
+diff --git a/src/base/threading_posix.cpp b/src/base/threading_posix.cpp
+index 4db27490..2e14b373 100644
+--- a/src/base/threading_posix.cpp
++++ b/src/base/threading_posix.cpp
+@@ -70,6 +70,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
+ 
+ #if REX_PLATFORM_ANDROID
+ #include <dlfcn.h>
++#include <android/api-level.h>
+ 
+ #include <rex/main_android.h>
+ #endif
+@@ -116,6 +117,14 @@ __asm__(
+ #endif
+ #endif
+ 
++namespace rex {
++
++#if REX_PLATFORM_ANDROID
++int GetAndroidAPILevel() { return android_get_device_api_level(); }
++#endif
++
++}  // namespace rex
++
+ namespace rex::platform {
+ 
+ #if REX_PLATFORM_ANDROID
+diff --git a/src/base/utf8_posix.cpp b/src/base/utf8_posix.cpp
+index 63d085f3..ee0d6a8a 100644
+--- a/src/base/utf8_posix.cpp
++++ b/src/base/utf8_posix.cpp
+@@ -6,7 +6,11 @@ static_assert(!REX_PLATFORM_WIN32, "This file is POSIX-only");
+ #include <cstdint>
+ #include <string>
+ 
++#if REX_PLATFORM_ANDROID
++// bionic ships no iconv. See the note in Convert.
++#else
+ #include <iconv.h>
++#endif
+ 
+ #include <rex/string/text.h>
+ 
+@@ -14,11 +18,11 @@ namespace rex::string {
+ 
+ namespace {
+ 
+-bool IsInvalidConverter(iconv_t converter) {
++[[maybe_unused]] bool IsInvalidConverter(iconv_t converter) {
+   return reinterpret_cast<std::uintptr_t>(converter) == ~std::uintptr_t{0};
+ }
+ 
+-size_t UTF8SequenceLength(u8 lead, size_t available) {
++[[maybe_unused]] size_t UTF8SequenceLength(u8 lead, size_t available) {
+   size_t length = 1;
+   if (lead >= 0xF0 && lead <= 0xF7) {
+     length = 4;
+@@ -35,6 +39,13 @@ std::string Convert(const char* to, const char* from, const std::string_view sou
+   if (source.empty()) {
+     return {};
+   }
++#if REX_PLATFORM_ANDROID
++  // Without iconv the text passes through unchanged, as it does below when iconv_open fails.
++  static_cast<void>(to);
++  static_cast<void>(from);
++  static_cast<void>(utf8_source);
++  return std::string(source);
++#else
+   const iconv_t converter = iconv_open(to, from);
+   if (IsInvalidConverter(converter)) {
+     return std::string(source);
+@@ -69,6 +80,7 @@ std::string Convert(const char* to, const char* from, const std::string_view sou
+   }
+   iconv_close(converter);
+   return result;
++#endif
+ }
+ 
+ }  // namespace

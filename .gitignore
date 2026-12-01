@@ -1,0 +1,49 @@
+# Game files: never committed. The player supplies the Xbox 360 dump (default.xex and the game's
+# data files) under game/. See game/README.md.
+game/*
+!game/README.md
+*.xex
+*.xex.*
+*.iso
+*.god
+*.pak
+*.bik
+*.xbtf
+*.xbs
+*.svgz
+
+# Codegen output: 18k+ generated C++ files derived from the executable above.
+generated/
+
+# Build trees
+out/
+build/
+cmake-build-*/
+
+# Android
+android/.gradle/
+android/.cxx/
+android/**/build/
+android/local.properties
+android/*.keystore
+android/*.jks
+*.apk
+*.apk.idsig
+*.aab
+*.apks
+
+# Keys and encrypted uploads
+*.keystore
+*.jks
+*.p12
+*.tar.enc
+*.zip.enc
+
+# Encrypted title archive used by CI (see BUILDING.md)
+wos-game.tar.enc
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
