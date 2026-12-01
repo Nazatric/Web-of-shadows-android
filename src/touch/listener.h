@@ -7,6 +7,7 @@
 #include <rex/input_keys.h>
 #include <rex/ui/ui_event.h>
 
+#include "touch/controls.h"
 #include "touch/state.h"
 
 namespace wos::touch {
@@ -17,7 +18,7 @@ class TouchListener final : public rex::ui::IUIEventListener {
   void OnInputEvent(rex::InputEvent& event) override;
 
  private:
-  ControlState& controls_ = Controls();
+  wos::touch::ControlState& controls_ = wos::touch::Controls();
 };
 
 }  // namespace wos::touch

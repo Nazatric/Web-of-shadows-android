@@ -11,6 +11,7 @@
 #include <rex/ui/ui_event.h>
 #include <rex/ui/ui_system.h>
 
+#include "touch/controls.h"
 #include "touch/state.h"
 
 struct ImGuiIO;
@@ -38,7 +39,7 @@ class TouchOverlay final : public rex::ui::DialogBase {
   void DrawToolbar(const DrawList& list);
 
   rex::ui::IUISystem* ui_;
-  ControlState& controls_ = Controls();
+  wos::touch::ControlState& controls_ = wos::touch::Controls();
   std::string applied_layout_;
   bool toolbar_open_ = false;
   std::string selected_;      // control under the editor's size slider

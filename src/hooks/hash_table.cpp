@@ -35,8 +35,8 @@ namespace wos::hooks::hash_table {
 
 // The kernel exports, as the generated code calls them. RtlEnterCriticalSection takes the table
 // in r3 and the SDK's export wrapper reads it from there.
-extern "C" void __imp__RtlEnterCriticalSection(rex::ppc::PPCContext& ctx, rex::u8* base);
-extern "C" void __imp__RtlLeaveCriticalSection(rex::ppc::PPCContext& ctx, rex::u8* base);
+extern "C" void __imp__RtlEnterCriticalSection(PPCContext& ctx, rex::u8* base);
+extern "C" void __imp__RtlLeaveCriticalSection(PPCContext& ctx, rex::u8* base);
 
 constexpr rex::u32 kBucketCount = 521;
 constexpr rex::u32 kHeaderWords = 7;
@@ -71,7 +71,7 @@ class GuestWords {
 };
 
 struct Guard {
-  rex::ppc::PPCContext& ctx;
+  PPCContext& ctx;
   rex::u8* base;
   rex::u64 table;
   bool entered = false;
@@ -92,7 +92,7 @@ struct Guard {
 
 }  // namespace wos::hooks::hash_table
 
-extern "C" void sub_82A1ACF0(rex::ppc::PPCContext& ctx, rex::u8* base) {
+extern "C" void sub_82A1ACF0(PPCContext& ctx, rex::u8* base) {
   using namespace wos::hooks::hash_table;
   const rex::u32 table = ctx.r3.u32;
   const rex::u32 key = ctx.r4.u32;

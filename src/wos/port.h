@@ -12,6 +12,7 @@
 #include <rex/kernel/title_runtime.h>
 #include <rex/module.h>
 #include <rex/settings_registry.h>
+#include <rex/input_keys.h>
 #include <rex/ui/ui_event.h>
 #include <rex/ui/ui_system.h>
 #include <rex/utility.h>
