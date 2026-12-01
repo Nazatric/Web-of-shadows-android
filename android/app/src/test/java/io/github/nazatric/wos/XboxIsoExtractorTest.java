@@ -11,7 +11,7 @@ import org.junit.Test;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.SeekableByteChannel;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,7 +37,7 @@ public class XboxIsoExtractorTest {
         long[] reported = {0};
 
         XboxIsoExtractor.Inspection inspection;
-        try (SeekableByteChannel channel = open(image.path)) {
+        try (FileChannel channel = open(image.path)) {
             inspection = XboxIsoExtractor.inspect(channel);
             XboxIsoExtractor.extract(channel, inspection, target,
                                       (copied, total, file) -> reported[0] = copied);
@@ -58,7 +58,7 @@ public class XboxIsoExtractorTest {
         // 0x20600: the offset of an Xbox 360 layout's game partition behind its video partition.
         Image image = sampleGame(0x00020600L);
         Path target = Files.createTempDirectory("wos-xgd");
-        try (SeekableByteChannel channel = open(image.path)) {
+        try (FileChannel channel = open(image.path)) {
             XboxIsoExtractor.extract(channel, XboxIsoExtractor.inspect(channel), target,
                                      (copied, total, file) -> {});
         }
@@ -73,7 +73,7 @@ public class XboxIsoExtractorTest {
         // Not an offset any tool is known to produce: the descriptor has to be looked for.
         Image image = sampleGame(0x00008000L);
         Path target = Files.createTempDirectory("wos-scan");
-        try (SeekableByteChannel channel = open(image.path)) {
+        try (FileChannel channel = open(image.path)) {
             XboxIsoExtractor.extract(channel, XboxIsoExtractor.inspect(channel), target,
                                      (copied, total, file) -> {});
         }
@@ -89,7 +89,7 @@ public class XboxIsoExtractorTest {
             noise[i] = (byte) (i * 31);
         }
         Files.write(plain, noise);
-        try (SeekableByteChannel channel = open(plain)) {
+        try (FileChannel channel = open(plain)) {
             XboxIsoExtractor.inspect(channel);
             fail("a file with no descriptor was accepted");
         } catch (IOException expected) {
@@ -102,7 +102,7 @@ public class XboxIsoExtractorTest {
         Image image = sampleGame(0);
         image.files.remove("default.xex");  // a disc of something else
         image.write();
-        try (SeekableByteChannel channel = open(image.path)) {
+        try (FileChannel channel = open(image.path)) {
             XboxIsoExtractor.inspect(channel);
             fail("an image without default.xex was accepted");
         } catch (IOException expected) {
@@ -117,7 +117,7 @@ public class XboxIsoExtractorTest {
         image.files.put("../escape.txt", "no".getBytes(StandardCharsets.UTF_8));
         image.files.put("default.xex", "XEX2 synthetic".getBytes(StandardCharsets.UTF_8));
         image.write();
-        try (SeekableByteChannel channel = open(image.path)) {
+        try (FileChannel channel = open(image.path)) {
             XboxIsoExtractor.inspect(channel);
             fail("an unsafe name was accepted");
         } catch (IOException expected) {
@@ -134,7 +134,7 @@ public class XboxIsoExtractorTest {
         Path truncated = Files.createTempFile("wos-truncated", ".iso");
         // 33 sectors in: the descriptor is there, the root directory it names is not.
         Files.write(truncated, java.util.Arrays.copyOf(whole, 33 * SECTOR));
-        try (SeekableByteChannel channel = open(truncated)) {
+        try (FileChannel channel = open(truncated)) {
             XboxIsoExtractor.inspect(channel);
             fail("a truncated image was accepted");
         } catch (IOException expected) {
@@ -142,8 +142,8 @@ public class XboxIsoExtractorTest {
         }
     }
 
-    private static SeekableByteChannel open(Path path) throws IOException {
-        return Files.newByteChannel(path, StandardOpenOption.READ);
+    private static FileChannel open(Path path) throws IOException {
+        return FileChannel.open(path, StandardOpenOption.READ);
     }
 
     // --- building images ---

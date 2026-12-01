@@ -4,7 +4,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.SeekableByteChannel;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -113,7 +113,7 @@ final class XboxIsoExtractor {
      *
      * @throws IOException if the file is not an Xbox image, is truncated, or holds no game
      */
-    static Inspection inspect(SeekableByteChannel source) throws IOException {
+    static Inspection inspect(FileChannel source) throws IOException {
         long partition = findPartition(source);
         ByteBuffer root = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
         readFully(source,
@@ -137,7 +137,7 @@ final class XboxIsoExtractor {
     }
 
     /** Copies every file of the inspected image under {@code targetRoot}. */
-    static void extract(SeekableByteChannel source, Inspection inspection, Path targetRoot,
+    static void extract(FileChannel source, Inspection inspection, Path targetRoot,
                         ProgressListener listener) throws IOException {
         Path root = targetRoot.toAbsolutePath().normalize();
         Files.createDirectories(root);
@@ -155,7 +155,7 @@ final class XboxIsoExtractor {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            try (SeekableByteChannel output = Files.newByteChannel(target, StandardOpenOption.CREATE,
+            try (FileChannel output = FileChannel.open(target, StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
                 long position = entry.offset;
                 long remaining = entry.size;
@@ -178,7 +178,7 @@ final class XboxIsoExtractor {
     }
 
     /** The byte offset the game partition starts at, found by its descriptor. */
-    private static long findPartition(SeekableByteChannel source) throws IOException {
+    private static long findPartition(FileChannel source) throws IOException {
         long size = source.size();
         ByteBuffer scratch = ByteBuffer.allocate(DESCRIPTOR_MAGIC.length);
         for (long candidate : PARTITION_OFFSETS) {
@@ -201,7 +201,7 @@ final class XboxIsoExtractor {
     }
 
     /** Whether the volume descriptor starts at {@code at}. {@code scratch} is reused between calls. */
-    private static boolean descriptorAt(SeekableByteChannel source, long at, ByteBuffer scratch)
+    private static boolean descriptorAt(FileChannel source, long at, ByteBuffer scratch)
             throws IOException {
         scratch.clear();
         readFully(source, at, scratch);
@@ -214,7 +214,7 @@ final class XboxIsoExtractor {
      * Walks a directory table and the tables of the directories it names. An entry addresses its
      * left and right siblings by their offset into the same table, in units of 4 bytes.
      */
-    private static List<Entry> readTree(SeekableByteChannel source, long partition, long rootTable)
+    private static List<Entry> readTree(FileChannel source, long partition, long rootTable)
             throws IOException {
         long size = source.size();
         List<Entry> entries = new ArrayList<>();
@@ -276,8 +276,11 @@ final class XboxIsoExtractor {
         return entries;
     }
 
-    /** Reads {@code target}'s remaining bytes at {@code position}; a short read is followed up. */
-    private static void readFully(SeekableByteChannel source, long position, ByteBuffer target)
+    /**
+     * Reads {@code target}'s remaining bytes at {@code position} without moving the channel, which
+     * is why the source is a FileChannel; a short read is followed up.
+     */
+    private static void readFully(FileChannel source, long position, ByteBuffer target)
             throws IOException {
         long at = position;
         while (target.hasRemaining()) {

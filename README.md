@@ -18,7 +18,7 @@ this repository.
 | `src/wos/`, `src/main.cpp` | The host app (`rex::app::TitleApp`) and its settings/module/overlay glue |
 | `third_party/rexglue-sdk/` | The SDK, pinned at v0.12.0 |
 | `patches/rexglue-sdk/` | Seven patches that make the SDK build and run on Android (platform shims, CMake, Android surface, touch events, module loading, cross builds, and the `ucontext` functions bionic lacks for guest fibers) |
-| `android/` | Gradle project (AGP 8.5.2, NDK r30, arm64-v8a, minSdk 26) |
+| `android/` | Gradle project (AGP 8.5.2, NDK r30, arm64-v8a, minSdk 26): the launcher that takes the player's ISO, the disc image reader, and the SDL activity that runs the game |
 | `wos_manifest.toml` | Codegen manifest (`game/default.xex` → `generated/wos/`) |
 | `.github/workflows/build.yml` | Tests, Android APK, Windows EXE, SHA-256 checksums, release on `v*` |
 | `game/` | Where the game files go (git-ignored) |
@@ -35,11 +35,25 @@ the code is expected to do.
 | Guest fibers (`ucontext`) | **TEST VERIFIED** on an arm64 Linux runner (`tests/fiber_ucontext_test.cpp`) | not applicable (the SDK's Windows fibers) |
 | Touch model | **TEST VERIFIED** (`tests/touch_test.cpp`) | same |
 | Codegen tool (`rexglue`) | **BUILD VERIFIED** on Linux x64 (clang 20); it has never been pointed at a `default.xex` | — |
-| Packaging | the **shell APK builds** (Gradle, AGP, SDL3's Java classes, manifest, resources, signing); it has no `libmain.so` and is not published | no EXE yet |
+| Packaging | the **debug APK builds** (Gradle, AGP, SDL3's Java classes, manifest, resources, signing) and is an artefact of every run; without the game it has no `libmain.so`, and the launcher says so | no EXE yet |
+| First-run ISO import | the disc image reader is **TEST VERIFIED** on the host JVM (`XboxIsoExtractorTest`, in CI); the launcher itself is BUILD VERIFIED (compiled by Gradle), not yet run on a device | not applicable |
 | Title linked (needs `default.xex`) | **blocked on the game files** | **blocked on the game files** |
 | Run to gameplay | not yet | not yet |
 
 Details and task-by-task status: `PORT_PROGRESS.md`. Blockers: `BLOCKERS.md`.
+
+## What the player does
+
+Install the APK, open it, and choose the ISO of your own Xbox 360 copy in Android's file picker.
+The app reads the disc where it is (nothing is copied or uploaded), extracts the game into its own
+storage - have about 8 GiB free - and the button becomes **Play**. Every launch after that starts
+the game at once, and the ISO can be deleted. The executable on the disc is compared with the one
+the build was made from, so another version of the game is refused instead of running against
+mismatched code. A build made without the game's executable says so: its launcher and extraction
+work, but it holds no game code to play.
+
+The design follows the one port of this kind that already ships, Skate 3 Mobile
+(`references/SKATE3_MOBILE_ISO_FLOW.md`).
 
 ## Documents
 
@@ -50,6 +64,7 @@ Details and task-by-task status: `PORT_PROGRESS.md`. Blockers: `BLOCKERS.md`.
 - `ARCHITECTURE.md` — layers, SDK API, touch pipeline, patches, settings
 - `BUILDING.md` — prerequisites, codegen, Windows/Linux/Android builds, tests, CI and secrets
 - `references/REFERENCE_ANALYSIS.md`, `references/REUSABLE_COMPONENTS.md`, `references/TOOLS_AND_DEPENDENCIES.md`
+- `references/SKATE3_MOBILE_ISO_FLOW.md` — how the Skate 3 Mobile port takes the player's ISO, and what this port takes from it
 
 ## Quick start
 

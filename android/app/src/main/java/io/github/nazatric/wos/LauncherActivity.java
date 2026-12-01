@@ -18,6 +18,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -265,14 +266,16 @@ public class LauncherActivity extends Activity {
         File staging = staging();
         deleteRecursively(staging);
         Path stagingPath = staging.toPath();
-        long total;
+        // The picker hands over a file descriptor; a channel on it is what reads the image at
+        // arbitrary positions, straight from where the player's ISO lies.
         try (ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(iso, "r")) {
             if (descriptor == null) {
                 throw new IOException(getString(R.string.launcher_cannot_open));
             }
-            try (FileChannel channel = descriptor.getFileChannel()) {
+            try (FileInputStream input = new FileInputStream(descriptor.getFileDescriptor());
+                 FileChannel channel = input.getChannel()) {
                 XboxIsoExtractor.Inspection inspection = XboxIsoExtractor.inspect(channel);
-                total = inspection.totalBytes;
+                final long total = inspection.totalBytes;  // what the interface shows while copying
                 long free = getFilesDir().getUsableSpace();
                 if (free < total) {
                     throw new IOException(getString(R.string.launcher_no_space, total / (1024 * 1024),

@@ -1,6 +1,7 @@
 # Reference repositories: what was analyzed and what carried over
 
-Five repositories were studied before choosing the porting method and the host design. Each was
+Six repositories were studied before choosing the porting method and the host design (the sixth,
+Skate3-Mobile, when the ISO flow was added). Each was
 cloned read-only; none of their code is copied into this repository unless the license allows it
 and the file says so. Licenses were read from each repository's own `LICENSE` file at analysis
 time (2026-12-01).
@@ -14,6 +15,7 @@ time (2026-12-01).
 | AndroidCore_OpenTouch (reference 3) | none | Design reference for the SDLActivity host, scoped storage paths and permissions. Not copied. |
 | Yodecomp (reference 4) | CC0 1.0 | SDL3 portable host pattern; confirms SDL_main/Android entry conventions. |
 | XboxXBERecomp (reference 5) | MIT | Not applicable: static recompilation for **original Xbox XBE** images, not Xbox 360 XEX. |
+| [Buku313/Skate3-Mobile](https://github.com/Buku313/Skate3-Mobile) (reference 6) | **none** | The closest model: an Xbox 360 game as native ARM64 through static recompilation on this same SDK, shipped as one APK that asks the player for their own ISO. Design reference for the launcher, the disc image reading and the executable check. Not copied; see `SKATE3_MOBILE_ISO_FLOW.md`. |
 
 ## WebOfShadowsRecomp (the target)
 
@@ -86,6 +88,15 @@ minSdk 26 because the SDK's ashmem path needs API 26 for its `AndroidInitialize`
 Another SDL3-based recompilation host. Confirmed the SDL3 entry conventions used in
 `src/main.cpp`: include `SDL3/SDL_main.h` on Android so the application's `main` is renamed to
 `SDL_main` and exported for `SDLActivity.nativeRunMain`.
+
+## Skate3-Mobile (reference 6, no license)
+
+The one port of the same kind as this one that already ships: Skate 3 (Xbox 360) as native ARM64
+code through `rexglue codegen`, on the ReXGlue SDK, with the upstream project's native Vulkan
+renderer and SDL3 on Android. Its launcher is the flow this port now follows - the system file
+picker, the disc image read in place and extracted into app storage, the executables checked by
+SHA-256, then Play. The whole analysis, with the disc format's layout, is in
+`SKATE3_MOBILE_ISO_FLOW.md`.
 
 ## XboxXBERecomp (reference 5, MIT)
 
