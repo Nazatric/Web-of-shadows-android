@@ -826,5 +826,155 @@ def patch_android_plain_blocks():
     )
 
 
+def patch_vulkan_devices_without_vertex_stores():
+    # Arm Mali GPUs (most MediaTek and Exynos phones; the owner's Xiaomi 14T Pro reports a Mali-G720)
+    # do not support the Vulkan feature vertexPipelineStoresAndAtomics, which lets a vertex shader
+    # write storage buffers. The SDK refuses such a device twice: in VulkanDevice::CreateIfSupported
+    # and in the command processor's Initialize, and fails the first draw whose vertex shader uses
+    # memory export. Nothing in the Vulkan backend needs the feature except memory export: the
+    # translator already emits no stores for a memexport vertex shader when the feature is absent
+    # (SPIRVShaderTranslator::IsMemExportSupported), and its compute-shader conversion for that case
+    # is a TODO in Xenia too (xenia-canary vulkan_command_processor.cc: "convert the vertex shader
+    # to a compute shader and dispatch it after the draw"). The draw then runs without the writes,
+    # as in Xenia, which skips the memexport ranges when the feature is missing.
+    #
+    # With this patch the feature is required only where it is always present (desktop drivers), on
+    # Android it is not: vulkan.require_vertex_pipeline_stores_and_atomics defaults to false there
+    # and keeps the SDK's behaviour elsewhere. The two failures become warnings; the draw-time one
+    # is logged once.
+    replace(
+        "src/gpu/xenos/host/vulkan/vulkan_settings.h",
+        "  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC,\n"
+        "              \"Require fillModeNonSolid support, disable to allow the fallback to solid fill for \"\n"
+        "              \"line and point polygon modes\",\n"
+        "              kInitOnly);\n",
+        "  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC,\n"
+        "              \"Require fillModeNonSolid support, disable to allow the fallback to solid fill for \"\n"
+        "              \"line and point polygon modes\",\n"
+        "              kInitOnly);\n"
+        "  REX_SETTING(bool, require_vertex_pipeline_stores_and_atomics, !REX_PLATFORM_ANDROID,\n"
+        "              \"Require vertexPipelineStoresAndAtomics support. Off on Android, where Arm Mali \"\n"
+        "              \"devices lack it: vertex shader memory export writes are dropped instead of the \"\n"
+        "              \"device being refused\",\n"
+        "              kInitOnly);\n",
+    )
+    replace(
+        "src/gpu/xenos/host/vulkan/vulkan_device.cpp",
+        "    if (!supported_features.vertexPipelineStoresAndAtomics) {\n"
+        "      REXUI_WARN(\n"
+        "          \"Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which \"\n"
+        "          \"is required for Vulkan GPU emulation parity\",\n"
+        "          std::string_view{properties.deviceName});\n"
+        "      return nullptr;\n"
+        "    }\n",
+        "    if (settings.require_vertex_pipeline_stores_and_atomics.Get() &&\n"
+        "        !supported_features.vertexPipelineStoresAndAtomics) {\n"
+        "      REXUI_WARN(\n"
+        "          \"Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, but \"\n"
+        "          \"vulkan.require_vertex_pipeline_stores_and_atomics=true\",\n"
+        "          std::string_view{properties.deviceName});\n"
+        "      return nullptr;\n"
+        "    }\n",
+    )
+    replace(
+        "src/gpu/xenos/vulkan/command_processor.cpp",
+        "  if (!device_properties.vertexPipelineStoresAndAtomics) {\n"
+        "    REXGPU_FAIL(false,\n"
+        "                \"Vulkan vertexPipelineStoresAndAtomics is required for GPU emulation and \"\n"
+        "                \"D3D12 parity, but unsupported by the selected device\");\n"
+        "  }\n",
+        "  if (!device_properties.vertexPipelineStoresAndAtomics) {\n"
+        "    REXGPU_WARN(\n"
+        "        \"Vulkan vertexPipelineStoresAndAtomics is not supported by the device (Arm Mali, \"\n"
+        "        \"for example): vertex shader memory export writes are dropped, as in Xenia. Set \"\n"
+        "        \"vulkan.require_vertex_pipeline_stores_and_atomics=true to refuse such a device\");\n"
+        "  }\n",
+    )
+    replace(
+        "src/gpu/xenos/vulkan/command_processor.cpp",
+        "  bool memexport_used_vertex = vertex_shader->GetMemExportEMWritten() != 0;\n"
+        "  if (memexport_used_vertex) {\n"
+        "    if (!device_properties.vertexPipelineStoresAndAtomics) {\n"
+        "      REXGPU_FAIL(false,\n"
+        "                  \"Vertex shader memexport draw encountered without \"\n"
+        "                  \"vertexPipelineStoresAndAtomics support\");\n"
+        "    }\n"
+        "    draw_state::AddMemExportRanges(regs, *vertex_shader, memexport_ranges_);\n"
+        "  }\n",
+        "  bool memexport_used_vertex = vertex_shader->GetMemExportEMWritten() != 0;\n"
+        "  if (memexport_used_vertex && !device_properties.vertexPipelineStoresAndAtomics) {\n"
+        "    // The translator emits no stores for this shader (IsMemExportSupported is false), so\n"
+        "    // there are no ranges to flush either. Xenia skips them the same way; its conversion of\n"
+        "    // the shader to a compute shader is a TODO there.\n"
+        "    if (!memexport_without_vertex_stores_warned_) {\n"
+        "      memexport_without_vertex_stores_warned_ = true;\n"
+        "      REXGPU_WARN(\n"
+        "          \"A vertex shader uses memory export, but the device has no \"\n"
+        "          \"vertexPipelineStoresAndAtomics: its writes are dropped (logged once)\");\n"
+        "    }\n"
+        "    memexport_used_vertex = false;\n"
+        "  }\n"
+        "  if (memexport_used_vertex) {\n"
+        "    draw_state::AddMemExportRanges(regs, *vertex_shader, memexport_ranges_);\n"
+        "  }\n",
+    )
+    replace(
+        "src/gpu/xenos/vulkan/command_processor.h",
+        "  std::vector<draw_state::MemExportRange> memexport_ranges_;\n"
+        "};\n",
+        "  std::vector<draw_state::MemExportRange> memexport_ranges_;\n"
+        "  // Logged once: a draw whose vertex shader uses memory export the device cannot perform.\n"
+        "  bool memexport_without_vertex_stores_warned_ = false;\n"
+        "};\n",
+    )
+    replace(
+        "src/gpu/xenos/host/vulkan/vulkan_provider.cpp",
+        "  if (with_presentation) {\n"
+        "    provider->ui_samplers_ = UISamplerSet::Create(provider->vulkan_device_.get());\n",
+        "  if (with_gpu_emulation) {\n"
+        "    // What the device actually has, for the log a player sends: the features the Xenos driver\n"
+        "    // branches on, and the limits that decide its fallbacks.\n"
+        "    const VulkanDevice::Properties& chosen = provider->vulkan_device_->GetProperties();\n"
+        "    REXUI_INFO(\n"
+        "        \"Vulkan device in use: '{}' (API {}.{}.{}, driver 0x{:08x}), features: \"\n"
+        "        \"fullDrawIndexUint32 {}, geometryShader {}, tessellationShader {}, \"\n"
+        "        \"vertexPipelineStoresAndAtomics {}, fragmentStoresAndAtomics {}, \"\n"
+        "        \"fillModeNonSolid {}, shaderClipDistance {}, shaderCullDistance {}, \"\n"
+        "        \"imageViewFormatSwizzle {}, uniformBufferStandardLayout {}, scalarBlockLayout {}\",\n"
+        "        std::string_view{chosen.deviceName}, VK_API_VERSION_MAJOR(chosen.apiVersion),\n"
+        "        VK_API_VERSION_MINOR(chosen.apiVersion), VK_API_VERSION_PATCH(chosen.apiVersion),\n"
+        "        chosen.driverVersion, chosen.fullDrawIndexUint32, chosen.geometryShader,\n"
+        "        chosen.tessellationShader, chosen.vertexPipelineStoresAndAtomics,\n"
+        "        chosen.fragmentStoresAndAtomics, chosen.fillModeNonSolid, chosen.shaderClipDistance,\n"
+        "        chosen.shaderCullDistance, chosen.imageViewFormatSwizzle,\n"
+        "        chosen.uniformBufferStandardLayout, chosen.scalarBlockLayout);\n"
+        "    REXUI_INFO(\n"
+        "        \"Vulkan device limits: maxStorageBufferRange {}, maxPerStageDescriptorSamplers {}, \"\n"
+        "        \"maxPerStageDescriptorStorageBuffers {}, maxPerStageDescriptorSampledImages {}, \"\n"
+        "        \"maxVertexOutputComponents {}, maxFragmentCombinedOutputResources {}, \"\n"
+        "        \"maxImageDimension2D {}\",\n"
+        "        chosen.maxStorageBufferRange, chosen.maxPerStageDescriptorSamplers,\n"
+        "        chosen.maxPerStageDescriptorStorageBuffers, chosen.maxPerStageDescriptorSampledImages,\n"
+        "        chosen.maxVertexOutputComponents, chosen.maxFragmentCombinedOutputResources,\n"
+        "        chosen.maxImageDimension2D);\n"
+        "  }\n"
+        "\n"
+        "  if (with_presentation) {\n"
+        "    provider->ui_samplers_ = UISamplerSet::Create(provider->vulkan_device_.get());\n",
+    )
+    replace(
+        "docs/site/pages/reference/cvars.md",
+        "| `gpu.vulkan.prefer_vertex_pipeline_stores_and_atomics` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support vertexPipelineStoresAndAtomics. |\n",
+        "| `gpu.vulkan.prefer_vertex_pipeline_stores_and_atomics` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support vertexPipelineStoresAndAtomics. |\n"
+        "| `gpu.vulkan.require_vertex_pipeline_stores_and_atomics` | `bool` | `true` (`false` on Android) | init only | Refuse devices without vertexPipelineStoresAndAtomics (Arm Mali). When false, vertex shader memory export writes are dropped and a warning is logged. |\n",
+    )
+    replace(
+        "docs/site/pages/reference/cvars.md",
+        "| `vulkan.require_fill_mode_non_solid` | `gpu.vulkan.require_fill_mode_non_solid` |\n",
+        "| `vulkan.require_fill_mode_non_solid` | `gpu.vulkan.require_fill_mode_non_solid` |\n"
+        "| `vulkan.require_vertex_pipeline_stores_and_atomics` | `gpu.vulkan.require_vertex_pipeline_stores_and_atomics` |\n",
+    )
+
+
 if __name__ == "__main__":
     globals()[sys.argv[1]]()

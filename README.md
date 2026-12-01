@@ -31,14 +31,14 @@ title linked), not what the code is expected to do.
 | | Android arm64 | Windows x64 |
 |---|---|---|
 | Port code (this repository) | **BUILD VERIFIED**: compiled with the NDK r30 toolchain for arm64, and again by the Gradle build | **BUILD VERIFIED**: compiled with clang 22 on `windows-latest` |
-| SDK on the platform | **BUILD VERIFIED** with the first seven patches: every library and module compiles for arm64; the eighth (the allocator fix for the second device run) since run 46723287878 | **BUILD VERIFIED**: every library and module compiles |
+| SDK on the platform | **BUILD VERIFIED** with the first eight patches: every library and module compiles for arm64; the eighth (the allocator fix) since run 46723287878; the ninth (Mali GPUs, B-07) is compile-checked only until the next run | **BUILD VERIFIED**: every library and module compiles |
 | Guest fibers (`ucontext`) | **TEST VERIFIED** on an arm64 Linux runner (`tests/fiber_ucontext_test.cpp`) | not applicable (the SDK's Windows fibers) |
 | Touch model | **TEST VERIFIED** (`tests/touch_test.cpp`) | same |
 | Codegen on `default.xex` | **TEST VERIFIED**: ran in CI on the executable in `game/` (16 s), and its output compiled into `libmain.so` | same, with a Windows-built tool |
 | Packaging | **BUILD VERIFIED**: the release and debug APKs with the recompiled game inside are artefacts of every run (57.6 MB); the launcher checks the player's ISO against the hash of the executable this build recompiled | **BUILD VERIFIED**: the EXE with the SDK's modules, 91 MB |
-| First-run ISO import | the reader is **TEST VERIFIED** on the host JVM and on a real disc: the launcher ran on a device, picked and extracted a real ISO, and found `default.xex` in the game folder. The first title-linked APK then failed at SDL's start (`libSDL3.so` not found — fixed), the second crashed in the SDK's argument parsing before any game code ran (most likely an allocator mismatch between the SDK's host side and the recompiled code — fix written, see `BLOCKERS.md` B-05, not yet run on a device) |
+| First-run ISO import | the reader is **TEST VERIFIED** on the host JVM and on a real disc: the launcher ran on a device, picked and extracted a real ISO, and found `default.xex` in the game folder. The first title-linked APK then failed at SDL's start (`libSDL3.so` not found — fixed), the second crashed in the SDK's argument parsing before any game code ran (an allocator mismatch between the SDK's host side and the recompiled code — fixed, B-05); the third got past that, loaded every module and reached the GPU, where the SDK refused the phone's Mali (B-07, fix written, not yet run on a device) |
 | Title linked (`default.xex` in `game/`) | **BUILD VERIFIED** (run 46663776776) | **BUILD VERIFIED** (run 46663776776) |
-| Run to gameplay | **not yet**: two device runs failed before gameplay (above); the fixes are built (run 46723287878) — the owner's next run (`WOB/LOGS/startup.log` and `logcat.txt` say where it stops, if it does) | not yet (no desktop here) |
+| Run to gameplay | **not yet**: three device runs failed before gameplay (above); the fixes for the first two are built and the third's (Mali) goes through CI now — the owner's next run (`WOB/LOGS/logcat.txt` and the game's own log say where it stops, and the launcher shows the last error on screen) | not yet (no desktop here) |
 
 Details and task-by-task status: `PORT_PROGRESS.md`. Blockers: `BLOCKERS.md`.
 

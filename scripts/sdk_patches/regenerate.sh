@@ -30,6 +30,7 @@ patches=(
   "0006-cross-compile-host-tool|patch_cross_compile_host_tool"
   "0007-android-aarch64-fibers|patch_android_aarch64_fibers"
   "0008-android-plain-blocks|patch_android_plain_blocks"
+  "0009-vulkan-devices-without-vertex-stores|patch_vulkan_devices_without_vertex_stores"
 )
 
 rm -f "$OUT"/[0-9][0-9][0-9][0-9]-*.patch
