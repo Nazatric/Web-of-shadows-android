@@ -143,7 +143,7 @@ jobs:
             *) version="$version.${{ github.run_number }}"; code="${{ github.run_number }}" ;;
           esac
           export WOS_VERSION_NAME="$version" WOS_VERSION_CODE="$code"
-          scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease
+          (cd android && ../scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease)
 
       - name: Build the port sources only
         if: steps.game.outputs.game != 'present'
@@ -169,7 +169,7 @@ jobs:
             *) version="$version.${{ github.run_number }}"; code="${{ github.run_number }}" ;;
           esac
           export WOS_VERSION_NAME="$version" WOS_VERSION_CODE="$code"
-          scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease
+          (cd android && ../scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease)
           test -f android/app/build/outputs/apk/release/app-release.apk
 
       - name: Package
