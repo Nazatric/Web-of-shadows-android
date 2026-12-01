@@ -109,6 +109,11 @@ int GetAndroidAPILevel();
     )
     replace(
         "src/base/threading_posix.cpp",
+        "        std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);\n",
+        "        std::lock_guard<std::mutex> name_lock(android_pre_api_26_name_mutex_);\n",
+    )
+    replace(
+        "src/base/threading_posix.cpp",
         "  if (!g_android_pthread_getname_np && current_thread) {\n"
         "    current_thread->GetCondition().SetAndroidPreAPI26Name(name);\n",
         "  if (!g_android_pthread_getname_np && g_current_thread) {\n"
@@ -134,6 +139,20 @@ int GetAndroidAPILevel();
         "#else\n"
         "  if (renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {\n"
         "#endif\n",
+    )
+
+    # memory_posix.cpp: the Android branches of these two leave a parameter unused.
+    replace(
+        "src/base/memory_posix.cpp",
+        "                                          PageAccess access, [[maybe_unused]] bool commit) {\n",
+        "                                          [[maybe_unused]] PageAccess access,\n"
+        "                                          [[maybe_unused]] bool commit) {\n",
+    )
+    replace(
+        "src/base/memory_posix.cpp",
+        "void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path) {\n",
+        "void CloseFileMappingHandle(FileMappingHandle handle,\n"
+        "                            [[maybe_unused]] const std::filesystem::path& path) {\n",
     )
 
     # memory_posix.cpp's Android branch calls rex::GetAndroidAPILevel(), declared in main_android.h.
@@ -589,9 +608,11 @@ extern "C" [[noreturn]] void rex_fiber_set_context(const ucontext_t* ucp) {
 //   rex_fiber_switch(save, load)
 //     save  &regs[0] of the context the caller is recorded in, or null
 //     load  &regs[0] of the context to resume, or null
-//   Records the callee-saved state of the caller in *save (if any) and resumes *load (if any),
-//   where the switch returns 0; without a load it returns 0 to its caller. Caller-saved
-//   registers are not kept: a switch is a call.
+//   Records the callee-saved state of the caller in *save (if any) and resumes *load (if any);
+//   without a load it returns 0 to its caller. The caller's x1..x17 are not kept, a switch
+//   being a call, but its x0 is recorded as 0, which is what a resumed context returns, and
+//   x0..x7 of the loaded context are restored, MakeContext putting a new context's arguments
+//   there.
 
 #define REG(n) (8 * (n))
 #define SP (8 * 31)
@@ -608,6 +629,7 @@ extern "C" [[noreturn]] void rex_fiber_set_context(const ucontext_t* ucp) {
 	.type rex_fiber_switch, %function
 rex_fiber_switch:
 	cbz	x0, .Lresume
+	str	xzr, [x0, #REG(0)]
 	stp	x19, x20, [x0, #REG(19)]
 	stp	x21, x22, [x0, #REG(21)]
 	stp	x23, x24, [x0, #REG(23)]
@@ -631,24 +653,28 @@ rex_fiber_switch:
 	stp	q14, q15, [x9, #(FPSIMD_V8 + 96)]
 .Lresume:
 	cbz	x1, .Lreturn
-	add	x9, x1, #FPSIMD
-	ldp	q8, q9, [x9, #FPSIMD_V8]
-	ldp	q10, q11, [x9, #(FPSIMD_V8 + 32)]
-	ldp	q12, q13, [x9, #(FPSIMD_V8 + 64)]
-	ldp	q14, q15, [x9, #(FPSIMD_V8 + 96)]
-	ldp	w10, w11, [x9, #8]
-	msr	fpsr, x10
+	mov	x10, x1
+	add	x16, x1, #FPSIMD
+	ldp	q8, q9, [x16, #FPSIMD_V8]
+	ldp	q10, q11, [x16, #(FPSIMD_V8 + 32)]
+	ldp	q12, q13, [x16, #(FPSIMD_V8 + 64)]
+	ldp	q14, q15, [x16, #(FPSIMD_V8 + 96)]
+	ldp	w9, w11, [x16, #8]
+	msr	fpsr, x9
 	msr	fpcr, x11
-	ldp	x19, x20, [x1, #REG(19)]
-	ldp	x21, x22, [x1, #REG(21)]
-	ldp	x23, x24, [x1, #REG(23)]
-	ldp	x25, x26, [x1, #REG(25)]
-	ldp	x27, x28, [x1, #REG(27)]
-	ldp	x29, x30, [x1, #REG(29)]
-	ldr	x9, [x1, #SP]
+	ldp	x0, x1, [x10, #REG(0)]
+	ldp	x2, x3, [x10, #REG(2)]
+	ldp	x4, x5, [x10, #REG(4)]
+	ldp	x6, x7, [x10, #REG(6)]
+	ldp	x19, x20, [x10, #REG(19)]
+	ldp	x21, x22, [x10, #REG(21)]
+	ldp	x23, x24, [x10, #REG(23)]
+	ldp	x25, x26, [x10, #REG(25)]
+	ldp	x27, x28, [x10, #REG(27)]
+	ldp	x29, x30, [x10, #REG(29)]
+	ldr	x9, [x10, #SP]
 	mov	sp, x9
-	ldr	x16, [x1, #PC]
-	mov	x0, #0
+	ldr	x16, [x10, #PC]
 	br	x16
 .Lreturn:
 	mov	x0, #0

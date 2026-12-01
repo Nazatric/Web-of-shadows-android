@@ -108,7 +108,7 @@ index 51824a1e..8d54ad34 100644
      struct sigaction current{};
      if (sigaction(kReporterSignals[i], nullptr, &current) != 0) {
 diff --git a/src/base/memory_posix.cpp b/src/base/memory_posix.cpp
-index 1d7cd9f2..8971ac0a 100644
+index 1d7cd9f2..73437ed1 100644
 --- a/src/base/memory_posix.cpp
 +++ b/src/base/memory_posix.cpp
 @@ -30,6 +30,10 @@
@@ -136,8 +136,28 @@ index 1d7cd9f2..8971ac0a 100644
  
  #endif
  
+@@ -334,7 +343,8 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
+ }
+ 
+ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
+-                                          PageAccess access, [[maybe_unused]] bool commit) {
++                                          [[maybe_unused]] PageAccess access,
++                                          [[maybe_unused]] bool commit) {
+ #if REX_PLATFORM_ANDROID
+   if (android_ASharedMemory_create_) {
+     int sharedmem_fd = android_ASharedMemory_create_(path.c_str(), length);
+@@ -414,7 +424,8 @@ void RemoveStaleFileMappings([[maybe_unused]] std::string_view prefix) {
+ #endif
+ }
+ 
+-void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path) {
++void CloseFileMappingHandle(FileMappingHandle handle,
++                            [[maybe_unused]] const std::filesystem::path& path) {
+   close(handle);
+ #if !REX_PLATFORM_ANDROID
+   auto full_path = BuildSHMName(path);
 diff --git a/src/base/threading_posix.cpp b/src/base/threading_posix.cpp
-index 4db27490..cb265bef 100644
+index 4db27490..93baf2aa 100644
 --- a/src/base/threading_posix.cpp
 +++ b/src/base/threading_posix.cpp
 @@ -59,6 +59,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
@@ -189,11 +209,13 @@ index 4db27490..cb265bef 100644
      auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
      const int result = pthread_mutex_lock(native_mutex);
      if (result == EOWNERDEAD) {
-@@ -1126,7 +1136,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -1125,8 +1135,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
+           REX_ASSERT_ALWAYS();
          }
        } else {
-         std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
+-        std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
 -        rex::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
++        std::lock_guard<std::mutex> name_lock(android_pre_api_26_name_mutex_);
 +        rex::string::CopyTruncating(result.data(), android_pre_api_26_name_, result.size());
        }
  #else
