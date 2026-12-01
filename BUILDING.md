@@ -93,7 +93,9 @@ Without `WOS_HOST_TOOL` or `generated/wos/wos_init.h`, `android/app/build.gradle
 native build with `WOS_BUILD_TITLE=OFF`, which compiles the port sources for arm64 but produces
 no `libmain.so`; there is then nothing to run. Signing: the release build uses the debug key
 unless `WOS_KEYSTORE_FILE`, `WOS_KEYSTORE_PASSWORD`, `WOS_KEY_ALIAS` and `WOS_KEY_PASSWORD` are
-set (CI maps `ANDROID_KEYSTORE_BASE64` to the file; see below).
+set (CI maps `ANDROID_KEYSTORE_BASE64` to the file; see below). When the CI has the game, it also
+writes the SHA-256 of the `default.xex` it recompiled into `android/app/src/main/assets/wos-expected-xex.sha256`
+(git-ignored; a hash, never the executable), which the launcher compares the player's disc against.
 
 Install: `adb install -r app-release.apk`, open the app and choose the ISO of your own copy in the
 file picker; it is extracted into the app's storage (about 8 GiB free) and the button becomes Play.

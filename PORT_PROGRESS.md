@@ -90,6 +90,13 @@ on every job.
 | 46628804037 | b2af65c | host tool ✗ | the build had succeeded (549 steps) but the SDK writes its binaries into its own tree's `out/linux-amd64/`, not the build directory |
 | 46630463470 | 8972257 | **all jobs ✓** | — |
 | 46634096114 | 5736381 | **all jobs ✓** (tests now also run the fetch-game and checksum script tests) | the checksum listings had two defects a green job hid: a package's list included itself, and the release listing gained a `-` line for standard input |
+| 46636419900 | fb38bef | **all six jobs ✓** | — |
+| 46641005926 | d0f2fd3 | Android ✗ (the other jobs ✓, Windows x64 ✓) | two Java API mistakes in the new files, both caught by javac: `SeekableByteChannel` has no `read(dst, position)` - it is `FileChannel` that does - and `ParcelFileDescriptor.getFileChannel()` is hidden API; the channel is taken from a stream on the descriptor's `FileDescriptor` |
+| 46643285803 | 2ff17d1 | **all jobs ✓**: the shell APK now also builds the debug variant, and the reader's seven JVM tests run and pass | fixed the two API errors; wrote `SKATE3_MOBILE_ISO_FLOW.md` |
+| 46645709097 | c1a131a | **all six jobs ✓** (Android with the test-count guard) | the Android job now fails when Gradle reports fewer than seven tests, so a skipped test task cannot pass for free; Windows x64 ✓ too (the run finished all six jobs green)
+
+Cancelled runs (`46617355436`, `46620096578`) were superseded by the next push; the workflow
+cancels what a newer commit replaces.
 
 
 Cancelled runs (`46617355436`, `46620096578`) were superseded by the next push; the workflow
