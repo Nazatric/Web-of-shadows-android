@@ -58,7 +58,7 @@ jobs:
           if [ "$RUNNER_ARCH" = ARM64 ]; then
             scripts/ci/annotate.sh cmake --build out/tests --target wos_fiber_ucontext_test
           fi
-          ctest --test-dir out/tests --output-on-failure
+          scripts/ci/annotate.sh ctest --test-dir out/tests --output-on-failure
 
   android:
     name: Android arm64 APK
