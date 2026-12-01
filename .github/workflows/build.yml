@@ -1,9 +1,10 @@
 name: Build
 
 # Builds the Android arm64 APK and the Windows x64 EXE on every push, pull request and tag, and
-# publishes a release on v* tags. The recompiled title needs the player's default.xex: when the
-# WOS_GAME_* secrets are set, scripts/fetch-game.sh decrypts it from a release asset; otherwise the
-# jobs build the SDK and the port sources only and say so. See BUILDING.md.
+# publishes a release on v* tags. The recompiled title needs the player's default.xex: the file in
+# game/ (the repository) is used when present, else the WOS_GAME_* secrets point at a release
+# asset scripts/fetch-game.sh decrypts; with neither, the jobs build the SDK and the port sources
+# only and say so. See BUILDING.md.
 
 on:
   push:
@@ -110,7 +111,13 @@ jobs:
           WOS_GAME_ASSET: ${{ secrets.WOS_GAME_ASSET }}
           WOS_GAME_KEY: ${{ secrets.WOS_GAME_KEY }}
         run: |
-          if [ -z "${WOS_GAME_RELEASE:-}" ] || [ -z "${WOS_GAME_ASSET:-}" ] || [ -z "${WOS_GAME_KEY:-}" ]; then
+          if [ -f game/default.xex ]; then
+            # The owner put the executable into the repository (game/ is ignored otherwise): the
+            # build reads it from the checkout, and no release asset or secret is needed.
+            echo "game=present" >> "$GITHUB_OUTPUT"
+            echo "game: present (game/default.xex from the repository)"
+            sha256sum game/default.xex
+          elif [ -z "${WOS_GAME_RELEASE:-}" ] || [ -z "${WOS_GAME_ASSET:-}" ] || [ -z "${WOS_GAME_KEY:-}" ]; then
             echo "game=absent" >> "$GITHUB_OUTPUT"; echo "game: absent (no WOS_GAME_* secrets)"
           else
             scripts/fetch-game.sh | tee /tmp/game.log
@@ -275,8 +282,8 @@ jobs:
           What works in it: install it, open it, choose the ISO of your own Xbox 360 copy in
           Android's file picker, and watch it extract the disc into the app's private storage
           (about 8 GiB free are needed). The launcher then says the build holds no game code, and
-          Play stays disabled. Set the WOS_GAME_* secrets to a release asset with the encrypted game
-          dump to build the APK that plays (BUILDING.md).
+          Play stays disabled. Put default.xex in game/ (in the repository, or through the
+          WOS_GAME_* secrets, BUILDING.md) to build the APK that plays.
           EOF
             echo "Port code only: the debug APK without the title (no game files in this run)."
           fi
@@ -333,7 +340,13 @@ jobs:
           WOS_GAME_ASSET: ${{ secrets.WOS_GAME_ASSET }}
           WOS_GAME_KEY: ${{ secrets.WOS_GAME_KEY }}
         run: |
-          if [ -z "${WOS_GAME_RELEASE:-}" ] || [ -z "${WOS_GAME_ASSET:-}" ] || [ -z "${WOS_GAME_KEY:-}" ]; then
+          if [ -f game/default.xex ]; then
+            # The owner put the executable into the repository (game/ is ignored otherwise): the
+            # build reads it from the checkout, and no release asset or secret is needed.
+            echo "game=present" >> "$GITHUB_OUTPUT"
+            echo "game: present (game/default.xex from the repository)"
+            sha256sum game/default.xex
+          elif [ -z "${WOS_GAME_RELEASE:-}" ] || [ -z "${WOS_GAME_ASSET:-}" ] || [ -z "${WOS_GAME_KEY:-}" ]; then
             echo "game=absent" >> "$GITHUB_OUTPUT"; echo "game: absent (no WOS_GAME_* secrets)"
           else
             scripts/fetch-game.sh | tee /tmp/game.log
@@ -350,6 +363,27 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "LLVM installer failed: $($install.ExitCode)" }
           "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           & "C:\Program Files\LLVM\bin\clang.exe" --version
+
+      # Codegen runs on the host, so a title build needs the tool built for Windows first. This is
+      # scripts/ci/build-host-tool.sh's recipe with the compilers the SDK's own Windows CI uses.
+      - name: Build the host rexglue tool (codegen runs on the host)
+        if: steps.game.outputs.game == 'present'
+        shell: bash
+        run: |
+          scripts/ci/annotate.sh cmake -S third_party/rexglue-sdk -B out/host-tool -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_BUILD_PPC_TESTS=OFF \
+            -DREXGLUE_ENABLE_TRACY=OFF -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          scripts/ci/annotate.sh cmake --build out/host-tool --target rexglue
+
+      - name: Codegen
+        if: steps.game.outputs.game == 'present'
+        shell: bash
+        run: |
+          # The SDK writes its binaries into its own tree's out/<platform>/, not the build directory.
+          tool="$(find out/host-tool third_party/rexglue-sdk/out -type f \( -name rexglue.exe -o -name rexglue \) 2>/dev/null | head -n1)"
+          test -n "$tool"
+          scripts/ci/annotate.sh "$tool" codegen wos_manifest.toml
+          test -f generated/wos/wos_init.h
 
       - name: Configure
         shell: bash
@@ -392,8 +426,8 @@ jobs:
             cat > "$name/README.txt" <<'EOF'
           No EXE in this run: the title's generated code was absent. The SDK and the port sources
           compiled for Windows x64 (the job log shows it), which verifies everything but the title
-          link. Set the WOS_GAME_* secrets to a release asset with the encrypted game dump to build
-          the EXE (BUILDING.md).
+          link. Put default.xex in game/ (in the repository, or through the WOS_GAME_* secrets
+          pointing at a release asset with the encrypted dump, BUILDING.md) to build the EXE.
           EOF
             echo "Port code only: no EXE (no game files in this run)."
           fi
