@@ -72,5 +72,12 @@ elif [ "$n" -eq 0 ]; then
   tail -n 5 "$log" | cut -c1-300 | while IFS= read -r line; do
     printf '::notice title=log tail::%s\n' "$line"
   done
+elif [ "$n" -le 20 ]; then
+  # The lines above name an error but not always the one that ended the step (a script's own
+  # message, a package manager's), so the log's last lines follow as notices while the notice
+  # budget is free (the tiers above only reach notices past the 20th distinct error).
+  tail -n 6 "$log" | cut -c1-300 | while IFS= read -r line; do
+    printf '::notice title=log tail::%s\n' "$line"
+  done
 fi
 exit "$status"

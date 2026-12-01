@@ -22,7 +22,7 @@ if ! command -v clang-20 >/dev/null 2>&1; then
   sudo apt-get update
   sudo apt-get install -y wget gnupg lsb-release ninja-build libgtk-3-dev libx11-dev \
     libxcb1-dev libx11-xcb-dev libxss-dev libwayland-dev libxkbcommon-dev libdecor-0-dev \
-    libasound2-dev libpulse-dev libpipewire-0.3-dev
+    libasound2-dev libpulse-dev libpipewire-0.3-dev libusb-1.0-0-dev
   wget -q https://apt.llvm.org/llvm.sh
   chmod +x llvm.sh
   sudo ./llvm.sh 20
@@ -41,9 +41,16 @@ cmake -S "$sdk_dir" -B "$build_dir" -G Ninja \
   -DREXGLUE_GCC_INSTALL_DIR="$gcc_dir"
 cmake --build "$build_dir" --target rexglue
 
-tool="$(find "$build_dir" -type f -name rexglue -perm -u+x | head -n1)"
+tool=""
+for candidate in $(find "$build_dir" -type f -name 'rexglue*' 2>/dev/null); do
+  if [ -x "$candidate" ]; then
+    tool="$candidate"
+    break
+  fi
+done
 if [ -z "$tool" ]; then
-  echo "the rexglue target built no executable" >&2
+  echo "the build produced no executable named rexglue*; what it did produce:" >&2
+  find "$build_dir" -maxdepth 3 -type f -perm -u+x 2>/dev/null | head -n 10 >&2
   exit 1
 fi
 tool="$(cd "$(dirname "$tool")" && pwd)/$(basename "$tool")"
