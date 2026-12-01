@@ -109,15 +109,22 @@ cmake --build out/tests && ctest --test-dir out/tests --output-on-failure
 The touch model is standard C++23; `-DWOS_TOUCH_TESTS_ONLY=ON` skips the SDK so this runs on any
 host with a C++23 compiler (g++ 12 works locally).
 
+On a Linux **arm64** host with the SDK submodule checked out and the patches applied
+(`scripts/apply-sdk-patches.sh`), add `-DREXSDK_DIR=third_party/rexglue-sdk` to the configure
+line: `wos_fiber_ucontext_test` then builds and runs the arm64 fiber context switch of patch 0007
+(`tests/fiber_ucontext_test.cpp`). The CI's "Fiber switch tests (arm64 Linux)" job does exactly
+this on `ubuntu-24.04-arm`; the job's log carries the result when no arm64 host is at hand.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/build.yml` runs on every push, pull request, `v*` tag and manual dispatch:
 
 | Job | Runner | Does |
 |---|---|---|
-| Touch model tests | ubuntu-24.04 | builds and runs `tests/` |
-| Android arm64 APK | ubuntu-24.04 | NDK r30 via sdkmanager; with the game: clang-20 host `rexglue`, codegen, `gradle :app:assembleRelease`; without: compiles the port sources for arm64 with the NDK toolchain |
-| Windows x64 EXE | windows-latest | LLVM 22.1.8, Ninja; with the game: the `windows-x64` preset builds the EXE; without: `port-code-only` preset compiles the port sources |
+| Touch model tests | ubuntu-24.04 | builds and runs `tests/touch_test.cpp` |
+| Fiber switch tests (arm64 Linux) | ubuntu-24.04-arm | the touch model tests, plus `tests/fiber_ucontext_test.cpp` on the arm64 fiber switch of SDK patch 0007 (the patched SDK sources) |
+| Android arm64 APK | ubuntu-24.04 | NDK r30 via sdkmanager; with the game: clang-20 host `rexglue`, codegen, `gradle :app:assembleRelease`; without: compiles the whole SDK and the port sources for arm64 with the NDK toolchain, then the Gradle shell (`WOS_BUILD_TITLE=OFF`: AGP, SDL's Java classes, manifest, resources, the NDK-driven CMake build; its APK has no `libmain.so` and is not packaged) |
+| Windows x64 EXE | windows-latest | LLVM 22.1.8, Ninja; with the game: the `windows-x64` preset builds the EXE; without: the `port-code-only` preset compiles the whole SDK and the port sources |
 | Checksums | ubuntu-24.04 | `SHA256SUMS.txt` over every packaged file, also in the job summary |
 | Release | ubuntu-24.04, tags `v*` | zips of `Spiderman-Web-Of-Shadows-Android-ARM64/` and `Spiderman-Web-Of-Shadows-Windows-x64/` + checksums attached to the GitHub release |
 

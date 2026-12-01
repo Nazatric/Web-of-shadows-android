@@ -78,6 +78,14 @@ int GetAndroidAPILevel();
         "#define ASHMEM_SET_SIZE 0x40087703  // _IOW('A', 2, size_t)\n",
     )
 
+    # memory_posix.cpp's Android branch calls rex::GetAndroidAPILevel(), declared in main_android.h.
+    replace(
+        "src/base/memory_posix.cpp",
+        "#include <rex/logging/log_category.h>\n#include <rex/math.h>\n#include <rex/memory/virtual_memory.h>\n",
+        "#if REX_PLATFORM_ANDROID\n#include <rex/main_android.h>\n#endif\n\n"
+        "#include <rex/logging/log_category.h>\n#include <rex/math.h>\n#include <rex/memory/virtual_memory.h>\n",
+    )
+
     # bionic has no execinfo.h before API 33.
     replace(
         "src/base/crash_posix.cpp",

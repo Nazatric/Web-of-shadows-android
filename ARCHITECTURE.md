@@ -62,7 +62,20 @@ src/hooks             src/touch (code module)   RexApp lifecycle        SDK runt
   The APK is built with `extractNativeLibs=true` so that folder exists on disk, and patch 0005 adds
   a bare-soname `dlopen` fallback for the compressed case.
 - **Cross builds**: `rexglue codegen` is a host tool; the NDK cannot run the one it builds. Patch
-  0006 takes `REXGLUE_HOST_TOOL`; the Android CI builds the Linux tool with clang-20 first.
+  0006 takes `REXGLUE_HOST_TOOL` and keeps the target-built tool out of a cross build's default
+  target; the Android CI builds the Linux tool with clang-20 first.
+- **Fibers on Android**: the SDK runs guest Xbox 360 fibers (`XCreateFiber`/`SwitchToFiber`
+  shims) on host fibers, which on Linux are `ucontext_t` switches. bionic has no
+  `getcontext`/`setcontext`/`makecontext`/`swapcontext`, so patch 0007 adds them for arm64 on the
+  same kernel `ucontext_t` (`src/base/fiber_ucontext_aarch64.*`): the switch in assembly saves and
+  resumes the callee-saved state in `uc_mcontext` (a `struct sigcontext`), with the FP/SIMD state
+  as the `fpsimd_context` record a signal frame carries; `MakeContext` follows glibc's (x19 =
+  `uc_link`, x20 = the function, eight arguments in x0..x7, the rest on a 16 byte aligned stack,
+  the entry stub continuing in `uc_link` or exiting). `fiber_posix.cpp` maps the POSIX names onto
+  them for Android only, so the Linux build is untouched. `tests/fiber_ucontext_test.cpp` runs the
+  same switch on a Linux arm64 CI runner. Not covered: Guarded Control Stack — if a future
+  targetSdk turns GCS on for the app, the switch must also save and restore `GCSPR` (as glibc's
+  recent `makecontext` does), which no Android release enables for third-party apps at present.
 
 ## 3. SDK API the host depends on (v0.12.0)
 
@@ -105,7 +118,8 @@ pixels, and the overlay scales the snapshot to ImGui's logical `DisplaySize`.
 | 0003 | Android surface + SDL3 touch | `NativeWindow::kAndroid`, `Surface` Android type/flag/`GetAndroidWindow()`, presenter `vkCreateAndroidSurfaceKHR` case and extension flag, SDL3 driver reads `SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER` and emits `TouchEvent`s from finger events |
 | 0004 | unresolved function handler | `rex::ppc::SetUnresolvedFunctionHandler`: asked after the kernel hooks and before the trap function |
 | 0005 | Android module dlopen | `DynamicLibrary::LoadNamed` falls back to the bare soname when no file is found next to the executable |
-| 0006 | cross-compile host tool | `rexglue_project` uses `REXGLUE_HOST_TOOL` when `CMAKE_CROSSCOMPILING` |
+| 0006 | cross-compile host tool | `rexglue_project` uses `REXGLUE_HOST_TOOL` when `CMAKE_CROSSCOMPILING` (a warning, not an error, when unset: a project without codegen output never runs it); `src/rexglue` (the tool) is `EXCLUDE_FROM_ALL` in a cross build |
+| 0007 | arm64 fibers | `src/base/fiber_ucontext_aarch64.{h,cpp,S}`: `GetContext`/`SetContext`/`SwapContext`/`MakeContext` on the kernel `ucontext_t` for bionic, `enable_language(ASM)` on Android, `rexbase` builds them, `fiber_posix.cpp` maps the POSIX names onto them under `REX_PLATFORM_ANDROID` |
 
 Each patch is generated from `scripts/sdk_patches/edit_sdk.py` (anchor-checked edits) by
 `scripts/sdk_patches/regenerate.sh` against the pinned commit in

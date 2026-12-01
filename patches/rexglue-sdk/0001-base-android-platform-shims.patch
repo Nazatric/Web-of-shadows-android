@@ -108,10 +108,21 @@ index 51824a1e..8d54ad34 100644
      struct sigaction current{};
      if (sigaction(kReporterSignals[i], nullptr, &current) != 0) {
 diff --git a/src/base/memory_posix.cpp b/src/base/memory_posix.cpp
-index 1d7cd9f2..d9959f3b 100644
+index 1d7cd9f2..8971ac0a 100644
 --- a/src/base/memory_posix.cpp
 +++ b/src/base/memory_posix.cpp
-@@ -55,7 +55,12 @@ static_assert(sizeof(off_t) == 8);
+@@ -30,6 +30,10 @@
+ #include <sys/stat.h>
+ #include <unistd.h>
+ 
++#if REX_PLATFORM_ANDROID
++#include <rex/main_android.h>
++#endif
++
+ #include <rex/logging/log_category.h>
+ #include <rex/math.h>
+ #include <rex/memory/virtual_memory.h>
+@@ -55,7 +59,12 @@ static_assert(sizeof(off_t) == 8);
  #include <dlfcn.h>
  #include <sys/ioctl.h>
  

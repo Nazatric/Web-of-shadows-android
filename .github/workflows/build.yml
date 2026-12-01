@@ -43,10 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: third_party/rexglue-sdk   # the SDK sources the fiber test compiles
+          submodules: true   # the SDK (this project's only submodule): the fiber test compiles its sources
       - name: Apply the SDK patches
         if: runner.arch == 'ARM64'
-        run: scripts/apply-sdk-patches.sh
+        run: scripts/ci/annotate.sh scripts/apply-sdk-patches.sh
       - name: Configure
         run: |
           extra=""
@@ -70,7 +70,7 @@ jobs:
           fetch-depth: 0
 
       - name: Apply the SDK patches
-        run: scripts/apply-sdk-patches.sh
+        run: scripts/ci/annotate.sh scripts/apply-sdk-patches.sh
 
       - name: Fetch the game files
         id: game
@@ -175,7 +175,8 @@ jobs:
             -DREXSDK_DIR=third_party/rexglue-sdk -DWOS_BUILD_TITLE=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
           echo "NDK: $ANDROID_HOME/ndk/$NDK_VERSION"
           # The default target: every SDK library and module for arm64, then the port sources.
-          scripts/ci/annotate.sh cmake --build out/port
+          # -k 0 keeps ninja going past failures, so one run reports every error it can reach.
+          scripts/ci/annotate.sh cmake --build out/port -- -k 0
 
       - name: Build the Android shell without the title
         # The same Gradle build as below, with WOS_BUILD_TITLE=OFF: it exercises the AGP
@@ -264,7 +265,7 @@ jobs:
 
       - name: Apply the SDK patches
         shell: bash
-        run: scripts/apply-sdk-patches.sh
+        run: scripts/ci/annotate.sh scripts/apply-sdk-patches.sh
 
       - name: Fetch the game files
         id: game
@@ -309,7 +310,8 @@ jobs:
             scripts/ci/annotate.sh cmake --build --preset windows-x64 --target wos
           else
             # The default target: every SDK library and module for x64, then the port sources.
-            scripts/ci/annotate.sh cmake --build --preset port-code-only
+            # -k 0 keeps ninja going past failures, so one run reports every error it can reach.
+            scripts/ci/annotate.sh cmake --build --preset port-code-only -- -k 0
           fi
 
       - name: Package
