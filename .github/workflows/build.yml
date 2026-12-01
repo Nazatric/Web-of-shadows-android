@@ -60,6 +60,12 @@ jobs:
           fi
           scripts/ci/annotate.sh ctest --test-dir out/tests --output-on-failure
 
+      # The script that decrypts the game archive only runs once the owner provides one, so its
+      # logic is exercised here against a synthetic archive: both archive layouts, a wrong key,
+      # and a missing secret. The download itself needs a real release asset.
+      - name: The game fetch script
+        run: scripts/ci/annotate.sh scripts/ci/test-fetch-game.sh
+
   # Codegen is the step a title build cannot do without, and its recipe (clang 20 from apt.llvm.org,
   # libstdc++ headers from a GCC install) only runs once the game files are available. This job
   # runs it on every push, so the day the owner supplies the dump is not the day it breaks.

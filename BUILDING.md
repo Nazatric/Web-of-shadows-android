@@ -115,6 +115,12 @@ line: `wos_fiber_ucontext_test` then builds and runs the arm64 fiber context swi
 (`tests/fiber_ucontext_test.cpp`). The CI's "Fiber switch tests (arm64 Linux)" job does exactly
 this on `ubuntu-24.04-arm`; the job's log carries the result when no arm64 host is at hand.
 
+`scripts/ci/test-fetch-game.sh` exercises `scripts/fetch-game.sh` without a release and without
+the game: a synthetic dump is archived and encrypted with the command below, `gh release download`
+is replaced by a stub, and the script has to decrypt, extract and report for both archive layouts,
+and fail on a wrong key or a missing secret. The CI's tests job runs it; the download itself needs
+a real release asset.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/build.yml` runs on every push, pull request, `v*` tag and manual dispatch:
