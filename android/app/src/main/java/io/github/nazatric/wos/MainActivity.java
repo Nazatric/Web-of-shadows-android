@@ -1,5 +1,6 @@
 package io.github.nazatric.wos;
 
+import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -42,6 +43,17 @@ public class MainActivity extends SDLActivity {
         if (hasFocus) {
             enterImmersiveMode();
         }
+    }
+
+    /**
+     * The game is played in landscape only. SDL asks the system for the player's current orientation
+     * whenever the window is resizable and nobody said which way it goes (its default for an Android
+     * window), which silently overrides the manifest's sensorLandscape; this answers that request
+     * with landscape instead, whatever way the phone is held.
+     */
+    @Override
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
     }
 
     @Override
