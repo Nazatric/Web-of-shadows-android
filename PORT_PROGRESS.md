@@ -3,7 +3,7 @@
 Status vocabulary: **NOT STARTED** → **IN PROGRESS** → **IMPLEMENTED** (code written) →
 **BUILD VERIFIED** (compiled and linked by CI) → **TEST VERIFIED** (ran, and its checks passed);
 **BLOCKED** (with the blocker in BLOCKERS.md). Nothing is marked beyond what was actually
-observed. Last updated: 2026-12-01, after CI run 46623917703 (commit `10bb576`), which is green
+observed. Last updated: 2026-12-01, after CI run 46630463470 (commit `8972257`), which is green
 on every job.
 
 ## Summary
@@ -16,8 +16,9 @@ on every job.
 | Host port (CMake, app glue, hooks, settings) | BUILD VERIFIED for both targets (port code only, no title) |
 | Touch controls | Model TEST VERIFIED (`tests/touch_test`, standard C++, CI); driver, overlay and listener BUILD VERIFIED for arm64 Android and Windows x64 |
 | Android packaging | The shell APK builds in CI (Gradle 8.14.3, AGP, SDL3's Java classes, manifest, resources, signing); the **title-linked APK is blocked** on the game executable |
+| Codegen tool | `rexglue` **BUILD VERIFIED** on Linux x64 (clang 20) and runs; it has never seen a `default.xex` |
 | Windows x64 | SDK + port sources compile; the **EXE is blocked** on the game executable |
-| CI/CD | Green on every job at `10bb576`; failures surface as step annotations, which is how this sandbox reads them |
+| CI/CD | Green on every job at `8972257` (tests, host codegen tool, Android, Windows, checksums); failures surface as step annotations, which is how this sandbox reads them |
 
 ## Tasks
 
@@ -54,11 +55,11 @@ on every job.
 | WOS-AND-01 | Gradle project | BUILD VERIFIED | `android/`; `gradle :app:assembleRelease` ran in CI |
 | WOS-AND-02 | Manifest, resources, icon | BUILD VERIFIED | `android/app/src/main/`; packaged by the shell APK build |
 | WOS-AND-03 | `MainActivity` | BUILD VERIFIED | compiled by Gradle in the shell build (Java 17, AGP); its runtime behaviour needs a device |
-| WOS-AND-04 | Host codegen tool for Android cross builds | IMPLEMENTED (workflow) | CI builds `rexglue` with clang-20 when the game is present; that branch has not run yet |
+| WOS-AND-04 | Host codegen tool for Android cross builds | **BUILD VERIFIED** | `scripts/ci/build-host-tool.sh`: clang 20 from apt.llvm.org, the SDK's host dependencies, the `rexglue` target (549 build steps), then the tool's `--help`. The job "Host codegen tool (Linux x64)" runs it on every push; the Android job calls the same script before codegen. Pointing it at a `default.xex` is still blocked (B-01) |
 | WOS-AND-05 | Android shell APK (no title) | BUILD VERIFIED | step "Build the Android shell without the title" produces `app-release.apk`; it is not published, since it has no `libmain.so` |
 | WOS-WIN-01 | Windows preset and target | BUILD VERIFIED | `port-code-only` build of every SDK library and module with clang 22 on `windows-latest` |
 | WOS-WIN-02 | Windows packaging | IMPLEMENTED | workflow "Package" step; waits for an EXE to package |
-| WOS-CI-01 | Workflow (tests, Android, Windows, checksums, release) | Done | `.github/workflows/build.yml`; green at `10bb576` |
+| WOS-CI-01 | Workflow (tests, host tool, Android, Windows, checksums, release) | Done | `.github/workflows/build.yml`; green at `8972257` (six jobs, release skipped off a tag) |
 | WOS-CI-02 | Optional APK signing from `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` | Done | the "Prepare the signing key" step decodes the secret to a file and passes it to Gradle; without it the debug key signs |
 | WOS-CI-03 | Optional title build from the encrypted game asset | IMPLEMENTED | `scripts/fetch-game.sh`; the branch has not run (no secrets set) |
 | WOS-CI-04 | Failures readable without the job log | Done | `scripts/ci/annotate.sh` posts a failed step's error lines as annotations (compiler errors, `FAIL:` test lines, ctest summaries) |
@@ -78,7 +79,10 @@ on every job.
 | 46619073148 | 85bba9a | tests: fiber ✗, Android ✗ (9 errors) | first full arm64 SDK compile: robust mutexes, `renameat2`, `iconv`, `SDL_EVENT_FINGER_CANCELED`, upstream's never-compiled Android thread-name code |
 | 46621078575 | 71f9680 | fiber ✗ (`FAIL: the arguments are intact`), Android ✗ (3 errors) | annotate.sh dropped `-Werror` lines that also say `warning:`; the switch did not carry a made context's arguments; a shadowed lock; two unused parameters |
 | 46622575198 | 0612f47 | fiber ✓, Android ✗ (1 error) | `BuildSHMName` unused on Android |
-| 46623917703 | 10bb576 | **all jobs ✓** | — |
+| 46623917703 | 10bb576 | **all jobs ✓** | first run with nothing left to fix |
+| 46626930154 | beb38f1 | new "Host codegen tool" job ✗ (the other five ✓) | the codegen tool's recipe had never run: it needed libusb-1.0-0-dev for SDL3, and annotate.sh had to show the log's tail for a failure that names no error |
+| 46628804037 | b2af65c | host tool ✗ | the build had succeeded (549 steps) but the SDK writes its binaries into its own tree's `out/linux-amd64/`, not the build directory |
+| 46630463470 | 8972257 | **all jobs ✓** | — |
 
 Cancelled runs (`46617355436`, `46620096578`) were superseded by the next push; the workflow
 cancels what a newer commit replaces.

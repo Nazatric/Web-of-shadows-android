@@ -17,7 +17,7 @@ this repository.
 | `src/hooks/` | Guest-side fixes: guarded hash table lookup (`sub_82A1ACF0`), unresolved indirect-call handler |
 | `src/wos/`, `src/main.cpp` | The host app (`rex::app::TitleApp`) and its settings/module/overlay glue |
 | `third_party/rexglue-sdk/` | The SDK, pinned at v0.12.0 |
-| `patches/rexglue-sdk/` | Six patches that make the SDK build and run on Android (platform shims, CMake, Android surface, touch events, module loading, cross builds) |
+| `patches/rexglue-sdk/` | Seven patches that make the SDK build and run on Android (platform shims, CMake, Android surface, touch events, module loading, cross builds, and the `ucontext` functions bionic lacks for guest fibers) |
 | `android/` | Gradle project (AGP 8.5.2, NDK r30, arm64-v8a, minSdk 26) |
 | `wos_manifest.toml` | Codegen manifest (`game/default.xex` → `generated/wos/`) |
 | `.github/workflows/build.yml` | Tests, Android APK, Windows EXE, SHA-256 checksums, release on `v*` |
@@ -25,10 +25,17 @@ this repository.
 
 ## Status
 
-| | Android arm64 APK | Windows x64 EXE |
+Everything below is what CI actually did (run 46630463470 on `8972257`, all jobs green), not what
+the code is expected to do.
+
+| | Android arm64 | Windows x64 |
 |---|---|---|
-| Port code (this repository) | implemented; compiled in CI for arm64 with the NDK | implemented; compiled in CI with clang |
-| SDK on the platform | 6 patches; compiled in CI | upstream-supported platform |
+| Port code (this repository) | **BUILD VERIFIED**: compiled with the NDK r30 toolchain for arm64, and again by the Gradle build | **BUILD VERIFIED**: compiled with clang 22 on `windows-latest` |
+| SDK on the platform | **BUILD VERIFIED** with the seven patches: every library and module compiles for arm64 | **BUILD VERIFIED**: every library and module compiles |
+| Guest fibers (`ucontext`) | **TEST VERIFIED** on an arm64 Linux runner (`tests/fiber_ucontext_test.cpp`) | not applicable (the SDK's Windows fibers) |
+| Touch model | **TEST VERIFIED** (`tests/touch_test.cpp`) | same |
+| Codegen tool (`rexglue`) | **BUILD VERIFIED** on Linux x64 (clang 20); it has never been pointed at a `default.xex` | — |
+| Packaging | the **shell APK builds** (Gradle, AGP, SDL3's Java classes, manifest, resources, signing); it has no `libmain.so` and is not published | no EXE yet |
 | Title linked (needs `default.xex`) | **blocked on the game files** | **blocked on the game files** |
 | Run to gameplay | not yet | not yet |
 
