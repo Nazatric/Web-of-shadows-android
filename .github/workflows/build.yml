@@ -33,10 +33,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B out/tests -G Ninja -DWOS_BUILD_TESTS=ON -DWOS_TOUCH_TESTS_ONLY=ON
+        run: scripts/ci/annotate.sh cmake -S . -B out/tests -G Ninja -DWOS_BUILD_TESTS=ON -DWOS_TOUCH_TESTS_ONLY=ON
       - name: Build and run
         run: |
-          cmake --build out/tests --target wos_touch_test
+          scripts/ci/annotate.sh cmake --build out/tests --target wos_touch_test
           ctest --test-dir out/tests --output-on-failure
 
   android:
@@ -98,11 +98,11 @@ jobs:
           wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 20
           sudo apt-get install -y clang-20 lld-20 g++-13 libstdc++-13-dev
           gcc_dir="/usr/lib/gcc/$(g++-13 -dumpmachine)/13"
-          cmake -S third_party/rexglue-sdk -B out/host-tool -G Ninja \
+          scripts/ci/annotate.sh cmake -S third_party/rexglue-sdk -B out/host-tool -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_ENABLE_TRACY=OFF \
             -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
             -DREXGLUE_GCC_INSTALL_DIR="$gcc_dir"
-          cmake --build out/host-tool --target rexglue
+          scripts/ci/annotate.sh cmake --build out/host-tool --target rexglue
           tool="$(find out/host-tool -type f -name rexglue | head -n1)"
           test -x "$tool"
           echo "WOS_HOST_TOOL=$PWD/$tool" >> "$GITHUB_ENV"
@@ -111,12 +111,31 @@ jobs:
         if: steps.game.outputs.game == 'present'
         shell: bash
         run: |
-          "$WOS_HOST_TOOL" codegen wos_manifest.toml
+          scripts/ci/annotate.sh "$WOS_HOST_TOOL" codegen wos_manifest.toml
           test -f generated/wos/wos_init.h
+
+      - name: Prepare the signing key
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/wos-release.keystore"
+            echo "file=$RUNNER_TEMP/wos-release.keystore" >> "$GITHUB_OUTPUT"
+            echo "A release key was provided; the APK is signed for distribution."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret; the APK is signed with the debug key."
+          fi
 
       - name: Build the APK
         if: steps.game.outputs.game == 'present'
         shell: bash
+        env:
+          WOS_KEYSTORE_FILE: ${{ steps.signing.outputs.file }}
+          WOS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          WOS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          WOS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           case "$GITHUB_REF" in
@@ -124,17 +143,17 @@ jobs:
             *) version="$version.${{ github.run_number }}"; code="${{ github.run_number }}" ;;
           esac
           export WOS_VERSION_NAME="$version" WOS_VERSION_CODE="$code"
-          gradle --no-daemon :app:assembleRelease
+          scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease
 
       - name: Build the port sources only
         if: steps.game.outputs.game != 'present'
         shell: bash
         run: |
-          cmake -S . -B out/port -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+          scripts/ci/annotate.sh cmake -S . -B out/port -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_shared \
             -DREXSDK_DIR=third_party/rexglue-sdk -DWOS_BUILD_TITLE=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
           echo "NDK: $ANDROID_HOME/ndk/$NDK_VERSION"
-          cmake --build out/port --target wos_common
+          scripts/ci/annotate.sh cmake --build out/port --target wos_common
 
       - name: Package
         shell: bash
@@ -174,6 +193,7 @@ jobs:
             echo
             echo "- Game files: ${{ steps.game.outputs.game }}"
             echo "- NDK: $NDK_VERSION, CMake: $CMAKE_VERSION, arm64-v8a, minSdk 26"
+            echo "- Signing: ${{ steps.signing.outputs.file != '' && 'release key (ANDROID_KEYSTORE_* secrets)' || 'debug key' }}"
             echo "- Artifact: \`$GAME_NAME-Android-ARM64\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -237,18 +257,18 @@ jobs:
         shell: bash
         run: |
           if [ "${{ steps.game.outputs.game }}" = present ]; then
-            cmake --preset windows-x64
+            scripts/ci/annotate.sh cmake --preset windows-x64
           else
-            cmake --preset port-code-only
+            scripts/ci/annotate.sh cmake --preset port-code-only
           fi
 
       - name: Build
         shell: bash
         run: |
           if [ "${{ steps.game.outputs.game }}" = present ]; then
-            cmake --build --preset windows-x64 --target wos
+            scripts/ci/annotate.sh cmake --build --preset windows-x64 --target wos
           else
-            cmake --build --preset port-code-only --target wos_common
+            scripts/ci/annotate.sh cmake --build --preset port-code-only --target wos_common
           fi
 
       - name: Package

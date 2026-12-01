@@ -10,7 +10,7 @@ def versionCodeValue = (System.getenv('WOS_VERSION_CODE') ?: '1').toInteger()
 // The signing key, from the environment (CI secrets). Without it the release build is signed with
 // the debug key, which installs for testing but is not a distribution build.
 def keystoreFile = System.getenv('WOS_KEYSTORE_FILE')
-def hasKeystore = keystoreFile != null && file(keystoreFile).exists()
+def hasKeystore = keystoreFile != null && !keystoreFile.isEmpty() && file(keystoreFile).exists()
 
 // A title build needs generated/wos from a codegen run on the player's default.xex, and a cross
 // build needs a host rexglue tool for the codegen step. Without both the native build is skipped
