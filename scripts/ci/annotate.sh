@@ -23,7 +23,7 @@ distinct=/tmp/wos-errors-distinct.txt
 priority='error:|CMake Error|fatal error|What went wrong|Execution failed'
 # Configure probes ("Looking for x - not found") are not errors; keep the lines that are.
 grep -n -E "CMake Error|error:|FAILED:|fatal error|undefined reference|No such file|Could NOT|What went wrong|Execution failed|Exception|Error: |^FAIL|tests failed|\*\*\*|Segmentation|core dumped|Assertion" "$log" \
-  | grep -v -E "Werror|-Wno-error|warning:|Looking for|- not found|Check if compiler|Checks for working|Detecting" > "$all" || true
+  | grep -v -E "warning:|Looking for|- not found|Check if compiler|Checks for working|Detecting" > "$all" || true
 {
   grep -E "$priority" "$all" || true
   grep -v -E "$priority" "$all" || true

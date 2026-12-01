@@ -100,7 +100,7 @@ index 5645de16..fe47ce0a 100644
        case gpu::Surface::kTypeIndexWin32HWND: {
          auto& win32_hwnd_surface = static_cast<const gpu::NativeSurface&>(new_surface);
 diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
-index 035393bf..fbec4d19 100644
+index 035393bf..be05ebc8 100644
 --- a/src/ui/sdl3/sdl3_ui_driver.cpp
 +++ b/src/ui/sdl3/sdl3_ui_driver.cpp
 @@ -350,6 +350,33 @@ struct SDL3UIDriver::State {
@@ -116,7 +116,7 @@ index 035393bf..fbec4d19 100644
 +      case SDL_EVENT_FINGER_UP:
 +        action = TouchEvent::Action::kUp;
 +        break;
-+      case SDL_EVENT_FINGER_CANCEL:
++      case SDL_EVENT_FINGER_CANCELED:
 +        action = TouchEvent::Action::kCancel;
 +        break;
 +      default:
@@ -144,7 +144,7 @@ index 035393bf..fbec4d19 100644
 +      case SDL_EVENT_FINGER_DOWN:
 +      case SDL_EVENT_FINGER_MOTION:
 +      case SDL_EVENT_FINGER_UP:
-+      case SDL_EVENT_FINGER_CANCEL:
++      case SDL_EVENT_FINGER_CANCELED:
 +        if (event.tfinger.windowID == window_id) {
 +          HandleTouch(event);
 +        }

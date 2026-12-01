@@ -137,10 +137,18 @@ index 1d7cd9f2..8971ac0a 100644
  #endif
  
 diff --git a/src/base/threading_posix.cpp b/src/base/threading_posix.cpp
-index 4db27490..2e14b373 100644
+index 4db27490..cb265bef 100644
 --- a/src/base/threading_posix.cpp
 +++ b/src/base/threading_posix.cpp
-@@ -70,6 +70,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
+@@ -59,6 +59,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
+ 
+ #include <rex/assert.h>
+ #include <rex/logging/log_category.h>
++#include <rex/string/text.h>
+ #include <rex/chrono.h>
+ #include <rex/math.h>
+ #include <rex/platform/timer.h>
+@@ -70,6 +71,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
  
  #if REX_PLATFORM_ANDROID
  #include <dlfcn.h>
@@ -148,7 +156,7 @@ index 4db27490..2e14b373 100644
  
  #include <rex/main_android.h>
  #endif
-@@ -116,6 +117,14 @@ __asm__(
+@@ -116,6 +118,14 @@ __asm__(
  #endif
  #endif
  
@@ -163,8 +171,55 @@ index 4db27490..2e14b373 100644
  namespace rex::platform {
  
  #if REX_PLATFORM_ANDROID
+@@ -436,7 +446,7 @@ class WaitRegistration : public NonCopyable {
+ class PosixConditionBase {
+  public:
+   PosixConditionBase() {
+-#if REX_PLATFORM_LINUX
++#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID  // bionic has no robust mutexes
+     pthread_mutexattr_t attr;
+     if (pthread_mutexattr_init(&attr) == 0) {
+       if (pthread_mutexattr_setrobust(&attr, PTHREAD_MUTEX_ROBUST) == 0) {
+@@ -604,7 +614,7 @@ class PosixConditionBase {
+ 
+  private:
+   bool Lock() {
+-#if REX_PLATFORM_LINUX
++#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID  // bionic has no robust mutexes
+     auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
+     const int result = pthread_mutex_lock(native_mutex);
+     if (result == EOWNERDEAD) {
+@@ -1126,7 +1136,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+         }
+       } else {
+         std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
+-        rex::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
++        rex::string::CopyTruncating(result.data(), android_pre_api_26_name_, result.size());
+       }
+ #else
+       if (pthread_getname_np(thread_, result.data(), result.size() - 1) != 0) {
+@@ -1161,7 +1171,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       return;
+     }
+     std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
+-    rex::copy_truncating(android_pre_api_26_name_, name, rex::CountOf(android_pre_api_26_name_));
++    rex::string::CopyTruncating(android_pre_api_26_name_, name, rex::CountOf(android_pre_api_26_name_));
+   }
+ #endif
+ 
+@@ -2169,8 +2179,8 @@ void SetCurrentThreadName(const std::string_view name) {
+   pthread_setname_np(pthread_self(), std::string(name).c_str());
+ #endif
+ #if REX_PLATFORM_ANDROID
+-  if (!g_android_pthread_getname_np && current_thread) {
+-    current_thread->GetCondition().SetAndroidPreAPI26Name(name);
++  if (!g_android_pthread_getname_np && g_current_thread) {
++    g_current_thread->GetCondition().SetAndroidPreAPI26Name(name);
+   }
+ #endif
+ }
 diff --git a/src/base/utf8_posix.cpp b/src/base/utf8_posix.cpp
-index 63d085f3..ee0d6a8a 100644
+index 63d085f3..a625410f 100644
 --- a/src/base/utf8_posix.cpp
 +++ b/src/base/utf8_posix.cpp
 @@ -6,7 +6,11 @@ static_assert(!REX_PLATFORM_WIN32, "This file is POSIX-only");
@@ -179,21 +234,22 @@ index 63d085f3..ee0d6a8a 100644
  
  #include <rex/string/text.h>
  
-@@ -14,11 +18,11 @@ namespace rex::string {
+@@ -14,11 +18,13 @@ namespace rex::string {
  
  namespace {
  
--bool IsInvalidConverter(iconv_t converter) {
-+[[maybe_unused]] bool IsInvalidConverter(iconv_t converter) {
++#if !REX_PLATFORM_ANDROID
+ bool IsInvalidConverter(iconv_t converter) {
    return reinterpret_cast<std::uintptr_t>(converter) == ~std::uintptr_t{0};
  }
++#endif
  
 -size_t UTF8SequenceLength(u8 lead, size_t available) {
 +[[maybe_unused]] size_t UTF8SequenceLength(u8 lead, size_t available) {
    size_t length = 1;
    if (lead >= 0xF0 && lead <= 0xF7) {
      length = 4;
-@@ -35,6 +39,13 @@ std::string Convert(const char* to, const char* from, const std::string_view sou
+@@ -35,6 +41,13 @@ std::string Convert(const char* to, const char* from, const std::string_view sou
    if (source.empty()) {
      return {};
    }
@@ -207,7 +263,7 @@ index 63d085f3..ee0d6a8a 100644
    const iconv_t converter = iconv_open(to, from);
    if (IsInvalidConverter(converter)) {
      return std::string(source);
-@@ -69,6 +80,7 @@ std::string Convert(const char* to, const char* from, const std::string_view sou
+@@ -69,6 +82,7 @@ std::string Convert(const char* to, const char* from, const std::string_view sou
    }
    iconv_close(converter);
    return result;
@@ -215,3 +271,33 @@ index 63d085f3..ee0d6a8a 100644
  }
  
  }  // namespace
+diff --git a/src/filesystem/host_file_posix.cpp b/src/filesystem/host_file_posix.cpp
+index 9a80b9a8..a2ac52fb 100644
+--- a/src/filesystem/host_file_posix.cpp
++++ b/src/filesystem/host_file_posix.cpp
+@@ -17,6 +17,13 @@
+ #include <rex/filesystem/file_open.h>
+ #include <rex/string/text.h>
+ 
++#if defined(__ANDROID__)
++#include <sys/syscall.h>
++#ifndef RENAME_NOREPLACE
++#define RENAME_NOREPLACE (1 << 0)
++#endif
++#endif
++
+ namespace rex::filesystem {
+ 
+ namespace {
+@@ -55,7 +62,11 @@ int MoveReplace(const std::filesystem::path& from, const std::filesystem::path&
+ 
+ int MoveNoReplace(const std::filesystem::path& from, const std::filesystem::path& to) {
+ #if defined(__linux__)
++#if defined(__ANDROID__)
++  if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {
++#else
+   if (renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {
++#endif
+     return 0;
+   }
+   if (!NoNativeExclusiveMove(errno)) {

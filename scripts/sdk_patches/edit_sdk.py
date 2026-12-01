@@ -78,6 +78,64 @@ int GetAndroidAPILevel();
         "#define ASHMEM_SET_SIZE 0x40087703  // _IOW('A', 2, size_t)\n",
     )
 
+    # Upstream's Android code in threading_posix.cpp was never compiled: bionic has no robust
+    # mutexes (the condition base falls back to std::mutex as on macOS), the copy helper lives in
+    # rex::string, and the current thread is g_current_thread.
+    replace(
+        "src/base/threading_posix.cpp",
+        "#include <rex/assert.h>\n#include <rex/logging/log_category.h>\n",
+        "#include <rex/assert.h>\n#include <rex/logging/log_category.h>\n#include <rex/string/text.h>\n",
+    )
+    replace(
+        "src/base/threading_posix.cpp",
+        "  PosixConditionBase() {\n#if REX_PLATFORM_LINUX\n    pthread_mutexattr_t attr;\n",
+        "  PosixConditionBase() {\n"
+        "#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID  // bionic has no robust mutexes\n"
+        "    pthread_mutexattr_t attr;\n",
+    )
+    replace(
+        "src/base/threading_posix.cpp",
+        "  bool Lock() {\n#if REX_PLATFORM_LINUX\n"
+        "    auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());\n",
+        "  bool Lock() {\n"
+        "#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID  // bionic has no robust mutexes\n"
+        "    auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());\n",
+    )
+    replace(
+        "src/base/threading_posix.cpp",
+        "rex::copy_truncating(",
+        "rex::string::CopyTruncating(",
+        count=2,
+    )
+    replace(
+        "src/base/threading_posix.cpp",
+        "  if (!g_android_pthread_getname_np && current_thread) {\n"
+        "    current_thread->GetCondition().SetAndroidPreAPI26Name(name);\n",
+        "  if (!g_android_pthread_getname_np && g_current_thread) {\n"
+        "    g_current_thread->GetCondition().SetAndroidPreAPI26Name(name);\n",
+    )
+
+    # bionic has no renameat2 wrapper; the syscall is on every kernel Android 8 runs on.
+    replace(
+        "src/filesystem/host_file_posix.cpp",
+        "#include <rex/string/text.h>\n\nnamespace rex::filesystem {\n",
+        "#include <rex/string/text.h>\n\n"
+        "#if defined(__ANDROID__)\n#include <sys/syscall.h>\n#ifndef RENAME_NOREPLACE\n"
+        "#define RENAME_NOREPLACE (1 << 0)\n#endif\n#endif\n\n"
+        "namespace rex::filesystem {\n",
+    )
+    replace(
+        "src/filesystem/host_file_posix.cpp",
+        "#if defined(__linux__)\n"
+        "  if (renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {\n",
+        "#if defined(__linux__)\n"
+        "#if defined(__ANDROID__)\n"
+        "  if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {\n"
+        "#else\n"
+        "  if (renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {\n"
+        "#endif\n",
+    )
+
     # memory_posix.cpp's Android branch calls rex::GetAndroidAPILevel(), declared in main_android.h.
     replace(
         "src/base/memory_posix.cpp",
@@ -123,8 +181,14 @@ int GetAndroidAPILevel();
     )
     replace(
         "src/base/utf8_posix.cpp",
-        "bool IsInvalidConverter(iconv_t converter) {",
-        "[[maybe_unused]] bool IsInvalidConverter(iconv_t converter) {",
+        "bool IsInvalidConverter(iconv_t converter) {\n"
+        "  return reinterpret_cast<std::uintptr_t>(converter) == ~std::uintptr_t{0};\n"
+        "}\n",
+        "#if !REX_PLATFORM_ANDROID\n"
+        "bool IsInvalidConverter(iconv_t converter) {\n"
+        "  return reinterpret_cast<std::uintptr_t>(converter) == ~std::uintptr_t{0};\n"
+        "}\n"
+        "#endif\n",
     )
     replace(
         "src/base/utf8_posix.cpp",
@@ -260,7 +324,7 @@ def patch_android_surface_and_sdl_touch():
         "    TouchEvent::Action action = TouchEvent::Action::kMove;\n"
         "    switch (event.type) {\n      case SDL_EVENT_FINGER_DOWN:\n        action = TouchEvent::Action::kDown;\n        break;\n"
         "      case SDL_EVENT_FINGER_UP:\n        action = TouchEvent::Action::kUp;\n        break;\n"
-        "      case SDL_EVENT_FINGER_CANCEL:\n        action = TouchEvent::Action::kCancel;\n        break;\n"
+        "      case SDL_EVENT_FINGER_CANCELED:\n        action = TouchEvent::Action::kCancel;\n        break;\n"
         "      default:\n        break;\n    }\n"
         "    int width = 0;\n    int height = 0;\n    if (window) {\n      SDL_GetWindowSize(window, &width, &height);\n    }\n"
         "    const f32 density = GetPixelDensity();\n"
@@ -273,7 +337,7 @@ def patch_android_surface_and_sdl_touch():
     replace(
         "src/ui/sdl3/sdl3_ui_driver.cpp",
         "      case SDL_EVENT_DROP_FILE:\n        if (event.drop.windowID == window_id) {\n",
-        "      case SDL_EVENT_FINGER_DOWN:\n      case SDL_EVENT_FINGER_MOTION:\n      case SDL_EVENT_FINGER_UP:\n      case SDL_EVENT_FINGER_CANCEL:\n"
+        "      case SDL_EVENT_FINGER_DOWN:\n      case SDL_EVENT_FINGER_MOTION:\n      case SDL_EVENT_FINGER_UP:\n      case SDL_EVENT_FINGER_CANCELED:\n"
         "        if (event.tfinger.windowID == window_id) {\n          HandleTouch(event);\n        }\n        break;\n"
         "      case SDL_EVENT_DROP_FILE:\n        if (event.drop.windowID == window_id) {\n",
     )
