@@ -92,7 +92,7 @@ add_library(
   src/touch/listener.cpp
   src/touch/overlay.cpp
   src/touch/settings.cpp
-  src/wos/app.cpp
+  src/wos/port.cpp
   src/wos/paths.cpp
 )
 
