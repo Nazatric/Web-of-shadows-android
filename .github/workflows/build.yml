@@ -1,0 +1,342 @@
+name: Build
+
+# Builds the Android arm64 APK and the Windows x64 EXE on every push, pull request and tag, and
+# publishes a release on v* tags. The recompiled title needs the player's default.xex: when the
+# WOS_GAME_* secrets are set, scripts/fetch-game.sh decrypts it from a release asset; otherwise the
+# jobs build the SDK and the port sources only and say so. See BUILDING.md.
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  GAME_NAME: Spiderman-Web-Of-Shadows
+  NDK_VERSION: 30.0.16248370
+  CMAKE_VERSION: 3.31.6
+  LLVM_VERSION: 22.1.8
+  SCCACHE_VERSION: 0.13.0
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    name: Touch model tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B out/tests -G Ninja -DWOS_BUILD_TESTS=ON -DWOS_TOUCH_TESTS_ONLY=ON
+      - name: Build and run
+        run: |
+          cmake --build out/tests --target wos_touch_test
+          ctest --test-dir out/tests --output-on-failure
+
+  android:
+    name: Android arm64 APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply the SDK patches
+        run: scripts/apply-sdk-patches.sh
+
+      - name: Fetch the game files
+        id: game
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WOS_GAME_RELEASE: ${{ secrets.WOS_GAME_RELEASE }}
+          WOS_GAME_ASSET: ${{ secrets.WOS_GAME_ASSET }}
+          WOS_GAME_KEY: ${{ secrets.WOS_GAME_KEY }}
+        run: |
+          if [ -z "${WOS_GAME_RELEASE:-}" ] || [ -z "${WOS_GAME_ASSET:-}" ] || [ -z "${WOS_GAME_KEY:-}" ]; then
+            echo "game=absent" >> "$GITHUB_OUTPUT"; echo "game: absent (no WOS_GAME_* secrets)"
+          else
+            scripts/fetch-game.sh | tee /tmp/game.log
+            echo "game=$(tail -n1 /tmp/game.log | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Set up the Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;${{ env.NDK_VERSION }} cmake;${{ env.CMAKE_VERSION }} platforms;android-34 build-tools;34.0.0'
+          log-accepted-android-sdk-licenses: false
+
+      - name: Build the host rexglue tool (codegen runs on the host)
+        if: steps.game.outputs.game == 'present'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget gnupg lsb-release ninja-build libgtk-3-dev libx11-dev \
+            libxcb1-dev libx11-xcb-dev libxss-dev libwayland-dev libxkbcommon-dev libdecor-0-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev
+          wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 20
+          sudo apt-get install -y clang-20 lld-20 g++-13 libstdc++-13-dev
+          gcc_dir="/usr/lib/gcc/$(g++-13 -dumpmachine)/13"
+          cmake -S third_party/rexglue-sdk -B out/host-tool -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_ENABLE_TRACY=OFF \
+            -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
+            -DREXGLUE_GCC_INSTALL_DIR="$gcc_dir"
+          cmake --build out/host-tool --target rexglue
+          tool="$(find out/host-tool -type f -name rexglue | head -n1)"
+          test -x "$tool"
+          echo "WOS_HOST_TOOL=$PWD/$tool" >> "$GITHUB_ENV"
+
+      - name: Codegen
+        if: steps.game.outputs.game == 'present'
+        shell: bash
+        run: |
+          "$WOS_HOST_TOOL" codegen wos_manifest.toml
+          test -f generated/wos/wos_init.h
+
+      - name: Build the APK
+        if: steps.game.outputs.game == 'present'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          case "$GITHUB_REF" in
+            refs/tags/*) code="${{ github.run_number }}" ;;
+            *) version="$version.${{ github.run_number }}"; code="${{ github.run_number }}" ;;
+          esac
+          export WOS_VERSION_NAME="$version" WOS_VERSION_CODE="$code"
+          gradle --no-daemon :app:assembleRelease
+
+      - name: Build the port sources only
+        if: steps.game.outputs.game != 'present'
+        shell: bash
+        run: |
+          cmake -S . -B out/port -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_shared \
+            -DREXSDK_DIR=third_party/rexglue-sdk -DWOS_BUILD_TITLE=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          echo "NDK: $ANDROID_HOME/ndk/$NDK_VERSION"
+          cmake --build out/port --target wos_common
+
+      - name: Package
+        shell: bash
+        run: |
+          name="$GAME_NAME-Android-ARM64"
+          rm -rf "$name" && mkdir -p "$name"
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          if [ -f "$apk" ]; then
+            cp "$apk" "$name/$name.apk"
+            cat > "$name/README.txt" <<'EOF'
+          Spider-Man: Web of Shadows (Xbox 360 version, recompiled) for Android arm64.
+
+          Install the APK, copy the Xbox 360 game's files to /storage/emulated/0/WoS (default.xex at
+          the top level) and grant the storage permission on first start. Vulkan 1.1 and Android 8
+          (API 26) or newer are required. The touch controls are drawn over the game; the "..." handle
+          in the top right corner opens their settings and the layout editor. USB and Bluetooth pads
+          work alongside.
+          EOF
+            echo "Built with the title linked (default.xex recompiled)."
+          else
+            cat > "$name/README.txt" <<'EOF'
+          No APK in this run: the title's generated code was absent. The SDK and the port sources
+          compiled for arm64 (the job log shows it), which verifies everything but the title link.
+          Set the WOS_GAME_* secrets to a release asset with the encrypted game dump to build the
+          APK (BUILDING.md).
+          EOF
+            echo "Port code only: no APK (no game files in this run)."
+          fi
+          (cd "$name" && find . -type f ! -name README.txt -exec sha256sum {} \; > SHA256SUMS.txt)
+
+      - name: Build summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Android arm64"
+            echo
+            echo "- Game files: ${{ steps.game.outputs.game }}"
+            echo "- NDK: $NDK_VERSION, CMake: $CMAKE_VERSION, arm64-v8a, minSdk 26"
+            echo "- Artifact: \`$GAME_NAME-Android-ARM64\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        if: always() && hashFiles(format('{0}-Android-ARM64/**', env.GAME_NAME)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.GAME_NAME }}-Android-ARM64
+          path: ${{ env.GAME_NAME }}-Android-ARM64/
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64 EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply the SDK patches
+        shell: bash
+        run: scripts/apply-sdk-patches.sh
+
+      - name: Fetch the game files
+        id: game
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WOS_GAME_RELEASE: ${{ secrets.WOS_GAME_RELEASE }}
+          WOS_GAME_ASSET: ${{ secrets.WOS_GAME_ASSET }}
+          WOS_GAME_KEY: ${{ secrets.WOS_GAME_KEY }}
+        run: |
+          if [ -z "${WOS_GAME_RELEASE:-}" ] || [ -z "${WOS_GAME_ASSET:-}" ] || [ -z "${WOS_GAME_KEY:-}" ]; then
+            echo "game=absent" >> "$GITHUB_OUTPUT"; echo "game: absent (no WOS_GAME_* secrets)"
+          else
+            scripts/fetch-game.sh | tee /tmp/game.log
+            echo "game=$(tail -n1 /tmp/game.log | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up the toolchain (Clang ${{ env.LLVM_VERSION }}, Ninja)
+        shell: pwsh
+        run: |
+          choco install ninja -y
+          $installer = "LLVM-$env:LLVM_VERSION-win64.exe"
+          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/$installer" -OutFile $installer
+          $install = Start-Process -FilePath ".\$installer" -ArgumentList "/S", "/D=C:\Program Files\LLVM" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "LLVM installer failed: $($install.ExitCode)" }
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "C:\Program Files\LLVM\bin\clang.exe" --version
+
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "${{ steps.game.outputs.game }}" = present ]; then
+            cmake --preset windows-x64
+          else
+            cmake --preset port-code-only
+          fi
+
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ steps.game.outputs.game }}" = present ]; then
+            cmake --build --preset windows-x64 --target wos
+          else
+            cmake --build --preset port-code-only --target wos_common
+          fi
+
+      - name: Package
+        shell: bash
+        run: |
+          name="$GAME_NAME-Windows-x64"
+          rm -rf "$name" && mkdir -p "$name"
+          exe="out/build/windows-x64/bin/$GAME_NAME.exe"
+          if [ -f "$exe" ]; then
+            cp -r out/build/windows-x64/bin/. "$name/"
+            mkdir -p "$name/game"
+            cat > "$name/README.txt" <<'EOF'
+          Spider-Man: Web of Shadows (Xbox 360 version, recompiled) for Windows x64.
+
+          Copy the Xbox 360 game's files into game/ (default.xex at the top level) and run
+          Spiderman-Web-Of-Shadows.exe. Keep the DLLs next to the EXE. Pads: XInput and SDL.
+          Settings: the wos.toml file next to the EXE, or the in-app overlays.
+          EOF
+            echo "Built with the title linked (default.xex recompiled)."
+          else
+            cat > "$name/README.txt" <<'EOF'
+          No EXE in this run: the title's generated code was absent. The SDK and the port sources
+          compiled for Windows x64 (the job log shows it), which verifies everything but the title
+          link. Set the WOS_GAME_* secrets to a release asset with the encrypted game dump to build
+          the EXE (BUILDING.md).
+          EOF
+            echo "Port code only: no EXE (no game files in this run)."
+          fi
+          (cd "$name" && find . -type f ! -name README.txt -exec sha256sum {} \; > SHA256SUMS.txt)
+
+      - name: Build summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Windows x64"
+            echo
+            echo "- Game files: ${{ steps.game.outputs.game }}"
+            echo "- Clang $LLVM_VERSION, Ninja, D3D12 (ROV) renderer"
+            echo "- Artifact: \`$GAME_NAME-Windows-x64\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        if: always() && hashFiles(format('{0}-Windows-x64/**', env.GAME_NAME)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.GAME_NAME }}-Windows-x64
+          path: ${{ env.GAME_NAME }}-Windows-x64/
+          if-no-files-found: error
+
+  checksums:
+    name: Checksums
+    needs: [android, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: SHA-256 of every file
+        run: |
+          cd artifacts
+          : > SHA256SUMS.txt
+          for dir in */; do
+            find "$dir" -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum >> SHA256SUMS.txt
+          done
+          cat SHA256SUMS.txt
+          {
+            echo "## SHA-256"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.GAME_NAME }}-SHA256SUMS
+          path: artifacts/SHA256SUMS.txt
+
+  release:
+    name: Release
+    needs: [android, windows, checksums]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Zip the folders
+        run: |
+          for dir in artifacts/*/; do
+            name="$(basename "$dir")"
+            [ "$name" = "$GAME_NAME-SHA256SUMS" ] && continue
+            (cd "$dir" && zip -qr "../$name.zip" .)
+          done
+          ls -la artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.zip
+            artifacts/$GAME_NAME-SHA256SUMS/SHA256SUMS.txt
+          generate_release_notes: true
