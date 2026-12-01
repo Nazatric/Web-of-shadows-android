@@ -15,7 +15,8 @@ on every job.
 | arm64 fiber context switch (patch 0007) | TEST VERIFIED on an arm64 Linux CI runner (`tests/fiber_ucontext_test.cpp`: registers, FP/SIMD, signal masks, `uc_link`, ten arguments, `GetContext` resume, exit without `uc_link`) |
 | Host port (CMake, app glue, hooks, settings) | BUILD VERIFIED for both targets (port code only, no title) |
 | Touch controls | Model TEST VERIFIED (`tests/touch_test`, standard C++, CI); driver, overlay and listener BUILD VERIFIED for arm64 Android and Windows x64 |
-| Android packaging | The shell APK builds in CI (Gradle 8.14.3, AGP, SDL3's Java classes, manifest, resources, signing); the **title-linked APK is blocked** on the game executable |
+| Android packaging | The shell APK builds in CI (Gradle 8.14.3, AGP, SDL3's Java classes, manifest, resources, signing) and is offered as a debug APK; the **title-linked APK is blocked** on the game executable |
+| First run on the phone | The player chooses their own ISO, the app extracts it into private storage and plays from there: the reader is TEST VERIFIED on the host JVM, the launcher BUILD VERIFIED (compiled by Gradle) and not yet run on a device |
 | Codegen tool | `rexglue` **BUILD VERIFIED** on Linux x64 (clang 20) and runs; it has never seen a `default.xex` |
 | Windows x64 | SDK + port sources compile; the **EXE is blocked** on the game executable |
 | CI/CD | Green on every job at `8972257` (tests, host codegen tool, Android, Windows, checksums); failures surface as step annotations, which is how this sandbox reads them |
@@ -58,7 +59,10 @@ on every job.
 | WOS-AND-02 | Manifest, resources, icon | BUILD VERIFIED | `android/app/src/main/`; packaged by the shell APK build |
 | WOS-AND-03 | `MainActivity` | BUILD VERIFIED | compiled by Gradle in the shell build (Java 17, AGP); its runtime behaviour needs a device |
 | WOS-AND-04 | Host codegen tool for Android cross builds | **BUILD VERIFIED** | `scripts/ci/build-host-tool.sh`: clang 20 from apt.llvm.org, the SDK's host dependencies, the `rexglue` target (549 build steps), then the tool's `--help`. The job "Host codegen tool (Linux x64)" runs it on every push; the Android job calls the same script before codegen. Pointing it at a `default.xex` is still blocked (B-01) |
-| WOS-AND-05 | Android shell APK (no title) | BUILD VERIFIED | step "Build the Android shell without the title" produces `app-release.apk`; it is not published, since it has no `libmain.so` |
+| WOS-AND-05 | Android shell APK (no title) | BUILD VERIFIED, and an artefact of every run | the shell step builds the **debug** APK (`:app:assembleDebug`), which the Package step offers as `…-Android-ARM64-debug.apk` with a README saying it holds no game code |
+| WOS-AND-06 | The launcher: choose the ISO once, then play | IMPLEMENTED; BUILD VERIFIED by Gradle; not run on a device | `android/…/LauncherActivity.java`: the app's entry, Android's file picker, extraction into a staging folder renamed into place, free-space check, executable compared with the build's SHA-256, Play starts the SDL activity; a build without the game says so and keeps Play disabled |
+| WOS-AND-07 | The disc image reader (XDVDFS/GDFX) | **TEST VERIFIED** on the host JVM | `XboxIsoExtractor.java` + `XboxIsoExtractorTest.java` (7 tests: byte-for-byte extraction, a known layout's partition offset, an unknown one through the scan, no executable, an unsafe name, a truncated image, a file that is not an image); `gradle :app:testDebugUnitTest`, run by the Android job |
+| WOS-AND-08 | Research: how a port of this kind takes the player's ISO | Done | `references/SKATE3_MOBILE_ISO_FLOW.md` (Buku313/Skate3-Mobile: the same SDK, the same flow); `references/REFERENCE_ANALYSIS.md` reference 6 |
 | WOS-WIN-01 | Windows preset and target | BUILD VERIFIED | `port-code-only` build of every SDK library and module with clang 22 on `windows-latest` |
 | WOS-WIN-02 | Windows packaging | IMPLEMENTED; the folder and its checksums are produced in CI | workflow "Package" step + `scripts/ci/sha256sums.sh`; an EXE to package waits for the title |
 | WOS-CI-01 | Workflow (tests, host tool, Android, Windows, checksums, release) | Done | `.github/workflows/build.yml`; green at `8972257` (six jobs, release skipped off a tag) |

@@ -2,9 +2,12 @@
 
 ```
 ┌──────────────────────────── Android APK (arm64-v8a) ───────────────────────────┐
+│ LauncherActivity  ── the app's entry: choose your ISO once, then Play          │
+│   • Android's file picker → the disc read in place → extracted into app storage│
+│   • the executable checked against the one this build recompiled (SHA-256)     │
 │ MainActivity (SDLActivity)  ── JNI/SDL thread ──▶ libmain.so  (SDL_main)        │
-│   • passes internal-storage + game folders as arguments                        │
-│   • gates onResume on the storage permission                                   │
+│   • started by the launcher; passes the app's folders as arguments             │
+│   • the storage permission only for the pre-ISO folder in shared storage       │
 │   • SDL Java classes from the SDK's SDL3 submodule                             │
 └──────────────────────────────────────┬─────────────────────────────────────────┘
                                        │ same code as desktop, different entry macro
@@ -80,6 +83,34 @@ src/hooks             src/touch (code module)   RexApp lifecycle        SDK runt
   targetSdk turns GCS on for the app, the switch must also save and restore `GCSPR` (as glibc's
   recent `makecontext` does), which no Android release enables for third-party apps at present.
 
+### First run: the player's ISO
+
+The game's code is compiled into the APK at build time (`rexglue codegen` on the host), so the disc
+a player owns supplies its **data**. `LauncherActivity` is what the app opens on:
+
+1. **Choose the ISO** opens Android's file picker (`ACTION_OPEN_DOCUMENT`, any type, readable). The
+   disc is read where it lies - Downloads, an SD card, a USB drive - through a `FileChannel` on the
+   picker's file descriptor: nothing is copied first, modified, or uploaded.
+2. `XboxIsoExtractor` reads the image (XDVDFS/GDFX: 2048 byte sectors, the volume descriptor 32
+   sectors into the game partition behind the video partition, directory entries with left and right
+   siblings in units of 4 bytes). The partition is found at the offsets the known layouts use, or by
+   scanning for the descriptor; a file with no descriptor, an image with no `default.xex`, and names
+   or paths that could climb out of the game folder are refused.
+3. The files are extracted into `<files>/game-partial`, with the free space checked against the
+   image's total first, then the folder is renamed to `<files>/game`: an interrupted extraction
+   never looks like an installed game. The player can delete the ISO afterwards.
+4. The CI writes the SHA-256 of the `default.xex` it recompiled into an APK asset
+   (`wos-expected-xex.sha256`, git-ignored) whenever it builds with the game; the launcher compares
+   the extracted executable with it and refuses another version of the game rather than running it
+   against code compiled from a different one. A build made without the game has no such asset and
+   no `libmain.so`: its launcher says both, extraction still works, and Play stays disabled.
+5. **Play** starts `MainActivity`, which hands the folders to the native side; every later launch
+   goes straight there. Uninstalling removes the extracted game with the app.
+
+The pre-ISO flow still works: a dump in `/storage/emulated/0/WoS` is used when the imported game
+does not exist, and that is the only path that needs "All files access". The design follows the one
+port of this kind that already ships (`references/SKATE3_MOBILE_ISO_FLOW.md`).
+
 ## 3. SDK API the host depends on (v0.12.0)
 
 | Need | API |
@@ -138,7 +169,7 @@ functions' anchors, regenerate, and re-read the upstream changelog for anything 
 | `touch.enabled` | `true` on Android, `false` on desktop | touch controls are drawn and the driver enumerates a pad |
 | `touch.opacity`, `touch.scale`, `touch.labels`, `touch.layout`, `touch.edit_mode` | `0.55`, `1.0`, `true`, `""`, `false` | overlay appearance and the saved layout |
 | `app.root` | Android: the internal storage folder from `MainActivity`; desktop: SDK default | config (`wos.toml`), logs, saves |
-| `title.game_root` | Android: `/storage/emulated/0/WoS`; desktop: `game/` next to the EXE when present | the Xbox 360 dump with `default.xex` at its top level |
+| `title.game_root` | Android: `<internal storage>/files/game`, where the launcher extracted the ISO; `/storage/emulated/0/WoS` when that folder holds a dump and the imported game does not exist; desktop: `game/` next to the EXE when present | the Xbox 360 dump with `default.xex` at its top level |
 | `gpu.driver` | `any` (D3D12 on Windows, Vulkan elsewhere) | the SDK's per-platform default |
 | Upstream cvars (`render_target_path_d3d12=rov`, `gpu_allow_invalid_fetch_constants`, `occlusion_query_enable`, texture cache, `async_shader_compilation`) | SDK equivalents under `gpu.*`/`gpu.xenos.*`, left at SDK defaults | to be re-evaluated on the first title run (WOS-VER-05) |
 

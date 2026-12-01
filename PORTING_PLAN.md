@@ -51,7 +51,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-TOUCH-06 | Tests: `tests/touch_test.cpp` (ctest; CI job "Touch model tests") |
 | WOS-TOUCH-07 | Gamepad: SDK `rexhid-sdl3` driver alongside (`hid.drivers=touch,sdl3`), `shared_pads` → user 0 |
 
-## Phase 4 — Android packaging (done; CI builds the port code, APK needs the title)
+## Phase 4 — Android packaging (done; CI builds the port code and offers the debug APK, the title link needs the game)
 
 | Task | Output |
 |---|---|
@@ -59,6 +59,10 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-AND-02 | Manifest (Vulkan 1.1 feature, landscape, `MANAGE_EXTERNAL_STORAGE`, Bluetooth gamepads), resources, launcher icon |
 | WOS-AND-03 | `MainActivity extends SDLActivity`: passes internal storage + game folder as arguments, gates `onResume` on the storage permission |
 | WOS-AND-04 | Codegen for Android: host `rexglue` built on Linux (clang-20) in CI, `REXGLUE_HOST_TOOL` |
+| WOS-AND-05 | The APK the CI can offer without the game: the debug shell build, packaged with a README that says what it holds |
+| WOS-AND-06 | `LauncherActivity`: the player's ISO through Android's file picker, extracted into private storage, then Play (`--wos-host-game` is that folder) |
+| WOS-AND-07 | `XboxIsoExtractor` (XDVDFS/GDFX) and its host-JVM test, which builds disc images of its own |
+| WOS-AND-08 | The research behind the flow: `references/SKATE3_MOBILE_ISO_FLOW.md` |
 
 ## Phase 5 — Windows x64 (done; CI builds the port code, EXE needs the title)
 

@@ -95,12 +95,25 @@ no `libmain.so`; there is then nothing to run. Signing: the release build uses t
 unless `WOS_KEYSTORE_FILE`, `WOS_KEYSTORE_PASSWORD`, `WOS_KEY_ALIAS` and `WOS_KEY_PASSWORD` are
 set (CI maps `ANDROID_KEYSTORE_BASE64` to the file; see below).
 
-Install: `adb install -r app-release.apk`, copy the game dump to `/storage/emulated/0/WoS`
-(`adb push game/. /sdcard/WoS/`), start the app and grant "All files access". The config file
-is `<internal storage>/files/wos.toml` of the app.
+Install: `adb install -r app-release.apk`, open the app and choose the ISO of your own copy in the
+file picker; it is extracted into the app's storage (about 8 GiB free) and the button becomes Play.
+`gradle :app:assembleDebug` builds the debuggable variant the CI offers beside it. The older way
+still works: copy the dump to `/storage/emulated/0/WoS` (`adb push game/. /sdcard/WoS/`), start the
+app and grant "All files access" - that folder is the only thing that needs it. The config file is
+`<internal storage>/files/wos.toml` of the app.
 
-## Tests
+### The disc image reader's tests
 
+```sh
+cd android && gradle :app:testDebugUnitTest
+```
+
+`android/app/src/test/java/io/github/nazatric/wos/XboxIsoExtractorTest.java` builds Xbox disc
+images of its own - at a known layout's game partition offset, at one no tool is known for (so the
+descriptor scan is covered), without an executable, with a name that would climb out of the game
+folder, and truncated inside its directory - and checks that what the reader extracts is byte for
+byte what went in, and that each bad image is refused with the reason. It runs on the host JVM, so
+it needs no device and no game; the Android CI job runs it before packaging.
 ```sh
 cmake -S . -B out/tests -G Ninja -DWOS_BUILD_TESTS=ON -DWOS_TOUCH_TESTS_ONLY=ON   # no SDK needed
 cmake --build out/tests && ctest --test-dir out/tests --output-on-failure
