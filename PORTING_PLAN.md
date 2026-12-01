@@ -39,7 +39,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-HOOK-02 | Unresolved indirect call handler (`src/hooks/unresolved.cpp`) + manifest workflow for missed functions |
 | WOS-SET-01 | Settings: `touch.*` owner; mapping of upstream cvars to SDK settings documented (ARCHITECTURE.md §6) |
 
-## Phase 3 — Touch controls (done; model tested incl. Kenney sprite look-ups, integration CI-compiled; the sprite overlay is compile-checked only)
+## Phase 3 — Touch controls (done; model tested incl. Kenney sprite look-ups, integration and the sprite overlay CI-compiled)
 
 | Task | Output |
 |---|---|
