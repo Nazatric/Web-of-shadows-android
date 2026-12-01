@@ -1,7 +1,18 @@
 diff --git a/docs/site/pages/reference/cvars.md b/docs/site/pages/reference/cvars.md
-index aca2b65d..49a7267e 100644
+index aca2b65d..a484e18e 100644
 --- a/docs/site/pages/reference/cvars.md
 +++ b/docs/site/pages/reference/cvars.md
+@@ -235,8 +235,8 @@ These settings exist while the Vulkan driver is initialized. Declared by `Vulkan
+ | `gpu.vulkan.render_target_path` | `string` | `""` | init only | How render targets are emulated, not a folder. `fsi` uses fragment shader interlock, and `fbo` or empty uses framebuffer objects. Any other value is refused. |
+ | `gpu.vulkan.sparse_shared_memory` | `bool` | `true` | requires restart | Use sparse shared memory. |
+ | `gpu.vulkan.cube_map_edge_filtering_off` | `bool` | `false` |  | Sample cube maps without filtering across the edges of faces. |
+-| `gpu.vulkan.require_geometry_shader` | `bool` | `true` | init only | Require geometryShader support. Turn it off to allow the fallback primitive emulation paths. |
+-| `gpu.vulkan.require_fill_mode_non_solid` | `bool` | `true` | init only | Require fillModeNonSolid support. Turn it off to fall back to solid fill for line and point polygon modes. |
++| `gpu.vulkan.require_geometry_shader` | `bool` | `true` (`false` on Android and macOS) | init only | Require geometryShader support. Turn it off to allow the fallback primitive emulation paths. |
++| `gpu.vulkan.require_fill_mode_non_solid` | `bool` | `true` (`false` on Android and macOS) | init only | Require fillModeNonSolid support. Turn it off to fall back to solid fill for line and point polygon modes. |
+ | `gpu.vulkan.log_debug_messages` | `bool` | `true` |  | Log Vulkan debug messages. |
+ | `gpu.vulkan.render_pass_clear` | `bool` | `true` |  | Clear the render pass during presentation. |
+ | `gpu.vulkan.allow_present_mode_immediate` | `bool` | `true` |  | Allow the immediate present mode, which does not wait for vsync and may tear. With `gpu.vsync` it is used when mailbox is unavailable; disable it and mailbox to present with FIFO. |
 @@ -246,6 +246,7 @@ These settings exist while the Vulkan driver is initialized. Declared by `Vulkan
  | `gpu.vulkan.prefer_geometry_shader` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support geometryShader. |
  | `gpu.vulkan.prefer_fragment_stores_and_atomics` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support fragmentStoresAndAtomics. |
@@ -77,21 +88,32 @@ index 16c1c497..80d84375 100644
      provider->ui_samplers_ = UISamplerSet::Create(provider->vulkan_device_.get());
      if (!provider->ui_samplers_) {
 diff --git a/src/gpu/xenos/host/vulkan/vulkan_settings.h b/src/gpu/xenos/host/vulkan/vulkan_settings.h
-index d4ef9a5e..6aa7bfea 100644
+index d4ef9a5e..9ccf49ee 100644
 --- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
 +++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
-@@ -66,6 +66,11 @@ class VulkanSettings : public SettingOwner {
-               "Require fillModeNonSolid support, disable to allow the fallback to solid fill for "
-               "line and point polygon modes",
+@@ -58,13 +58,18 @@ class VulkanSettings : public SettingOwner {
+   REX_SETTING(bool, sparse_shared_memory, true, "Use sparse shared memory", kRequiresRestart);
+   REX_SETTING(bool, cube_map_edge_filtering_off, false,
+               "Sample cube maps without edge filtering across faces");
+-  REX_SETTING(bool, require_geometry_shader, !REX_PLATFORM_MAC,
++  REX_SETTING(bool, require_geometry_shader, !REX_PLATFORM_MAC && !REX_PLATFORM_ANDROID,
+               "Require geometryShader support, disable to allow the fallback primitive emulation "
+-              "paths",
++              "paths (off on macOS and Android, where Mali GPUs have no geometry shaders)",
                kInitOnly);
+-  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC,
++  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC && !REX_PLATFORM_ANDROID,
+               "Require fillModeNonSolid support, disable to allow the fallback to solid fill for "
+-              "line and point polygon modes",
++              "line and point polygon modes (off on macOS and Android, where Mali GPUs lack it)",
++              kInitOnly);
 +  REX_SETTING(bool, require_vertex_pipeline_stores_and_atomics, !REX_PLATFORM_ANDROID,
 +              "Require vertexPipelineStoresAndAtomics support. Off on Android, where Arm Mali "
 +              "devices lack it: vertex shader memory export writes are dropped instead of the "
 +              "device being refused",
-+              kInitOnly);
+               kInitOnly);
    REX_SETTING(bool, log_debug_messages, true, "Log Vulkan debug messages");
    REX_SETTING(bool, render_pass_clear, true, "Clear render pass during presentation");
-   REX_SETTING(bool, allow_present_mode_immediate, true,
 diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
 index c78959be..724eea39 100644
 --- a/src/gpu/xenos/vulkan/command_processor.cpp

@@ -826,8 +826,8 @@ def patch_android_plain_blocks():
     )
 
 
-def patch_vulkan_devices_without_vertex_stores():
-    # Arm Mali GPUs (most MediaTek and Exynos phones; the owner's Xiaomi 14T Pro reports a Mali-G720)
+def patch_vulkan_android_device_requirements():
+    # Arm Mali GPUs (most MediaTek and Exynos phones; the owner's Poco X7 Pro reports a Mali-G720 MC7)
     # do not support the Vulkan feature vertexPipelineStoresAndAtomics, which lets a vertex shader
     # write storage buffers. The SDK refuses such a device twice: in VulkanDevice::CreateIfSupported
     # and in the command processor's Initialize, and fails the first draw whose vertex shader uses
@@ -842,6 +842,13 @@ def patch_vulkan_devices_without_vertex_stores():
     # Android it is not: vulkan.require_vertex_pipeline_stores_and_atomics defaults to false there
     # and keeps the SDK's behaviour elsewhere. The two failures become warnings; the draw-time one
     # is logged once.
+    #
+    # The same gate, one run later, for the two rasterization features the SDK requires everywhere
+    # but macOS: fillModeNonSolid (Mali has none) and geometryShader (the G720 reports it, older
+    # Mali does not). Both have the SDK's own fallbacks, taken when the settings are off: "Line/
+    # point polygon modes will fall back to solid fill" and "Primitive fallback conversion/
+    # expansion paths will be used", the paths macOS already takes. Their defaults exclude Android
+    # too; a title can still insist on them through the settings.
     replace(
         "src/gpu/xenos/host/vulkan/vulkan_settings.h",
         "  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC,\n"
@@ -973,6 +980,35 @@ def patch_vulkan_devices_without_vertex_stores():
         "| `vulkan.require_fill_mode_non_solid` | `gpu.vulkan.require_fill_mode_non_solid` |\n",
         "| `vulkan.require_fill_mode_non_solid` | `gpu.vulkan.require_fill_mode_non_solid` |\n"
         "| `vulkan.require_vertex_pipeline_stores_and_atomics` | `gpu.vulkan.require_vertex_pipeline_stores_and_atomics` |\n",
+    )
+    replace(
+        "src/gpu/xenos/host/vulkan/vulkan_settings.h",
+        "  REX_SETTING(bool, require_geometry_shader, !REX_PLATFORM_MAC,\n"
+        "              \"Require geometryShader support, disable to allow the fallback primitive emulation \"\n"
+        "              \"paths\",\n"
+        "              kInitOnly);\n"
+        "  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC,\n"
+        "              \"Require fillModeNonSolid support, disable to allow the fallback to solid fill for \"\n"
+        "              \"line and point polygon modes\",\n"
+        "              kInitOnly);\n",
+        "  REX_SETTING(bool, require_geometry_shader, !REX_PLATFORM_MAC && !REX_PLATFORM_ANDROID,\n"
+        "              \"Require geometryShader support, disable to allow the fallback primitive emulation \"\n"
+        "              \"paths (off on macOS and Android, where Mali GPUs have no geometry shaders)\",\n"
+        "              kInitOnly);\n"
+        "  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC && !REX_PLATFORM_ANDROID,\n"
+        "              \"Require fillModeNonSolid support, disable to allow the fallback to solid fill for \"\n"
+        "              \"line and point polygon modes (off on macOS and Android, where Mali GPUs lack it)\",\n"
+        "              kInitOnly);\n",
+    )
+    replace(
+        "docs/site/pages/reference/cvars.md",
+        "| `gpu.vulkan.require_geometry_shader` | `bool` | `true` | init only | Require geometryShader support. Turn it off to allow the fallback primitive emulation paths. |\n",
+        "| `gpu.vulkan.require_geometry_shader` | `bool` | `true` (`false` on Android and macOS) | init only | Require geometryShader support. Turn it off to allow the fallback primitive emulation paths. |\n",
+    )
+    replace(
+        "docs/site/pages/reference/cvars.md",
+        "| `gpu.vulkan.require_fill_mode_non_solid` | `bool` | `true` | init only | Require fillModeNonSolid support. Turn it off to fall back to solid fill for line and point polygon modes. |\n",
+        "| `gpu.vulkan.require_fill_mode_non_solid` | `bool` | `true` (`false` on Android and macOS) | init only | Require fillModeNonSolid support. Turn it off to fall back to solid fill for line and point polygon modes. |\n",
     )
 
 
