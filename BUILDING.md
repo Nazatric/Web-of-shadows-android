@@ -175,9 +175,12 @@ Without the keystore secrets the APK is signed with the debug key (installable, 
 distribution). Without the game secrets the jobs build the port code only and say so in the
 summary.
 
-### Providing the game files to CI (owner only)
+### Providing the executable to CI (owner only)
 
-The archive is an encrypted tar of the game dump; the repository never stores the game itself.
+Two ways. The simple one: add `game/default.xex` to the repository (the owner did, `722efe0`); the jobs
+find it in the checkout and build the title on every run. Only the executable is needed - the game's
+data comes from each player's own ISO on the phone. The other keeps the executable out of the tree: an
+encrypted tar as a release asset, plus the three `WOS_GAME_*` secrets.
 
 ```sh
 cd /path/to/wos-dump            # contains default.xex and the game's data files

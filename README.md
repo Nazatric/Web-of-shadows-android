@@ -21,12 +21,12 @@ this repository.
 | `android/` | Gradle project (AGP 8.5.2, NDK r30, arm64-v8a, minSdk 26): the launcher that takes the player's ISO, the disc image reader, and the SDL activity that runs the game |
 | `wos_manifest.toml` | Codegen manifest (`game/default.xex` → `generated/wos/`) |
 | `.github/workflows/build.yml` | Tests, Android APK, Windows EXE, SHA-256 checksums, release on `v*` |
-| `game/` | Where the game files go (git-ignored) |
+| `game/` | The Xbox 360 executable the build recompiles (`default.xex`, added to the repository by the owner; other game files stay ignored) |
 
 ## Status
 
-Everything below is what CI actually did (run 46630463470 on `8972257`, all jobs green), not what
-the code is expected to do.
+Everything below is what CI actually did (run 46663776776 on `df285e4`, all jobs green, title
+linked), not what the code is expected to do.
 
 | | Android arm64 | Windows x64 |
 |---|---|---|
@@ -34,11 +34,11 @@ the code is expected to do.
 | SDK on the platform | **BUILD VERIFIED** with the seven patches: every library and module compiles for arm64 | **BUILD VERIFIED**: every library and module compiles |
 | Guest fibers (`ucontext`) | **TEST VERIFIED** on an arm64 Linux runner (`tests/fiber_ucontext_test.cpp`) | not applicable (the SDK's Windows fibers) |
 | Touch model | **TEST VERIFIED** (`tests/touch_test.cpp`) | same |
-| Codegen tool (`rexglue`) | **BUILD VERIFIED** on Linux x64 (clang 20); it has never been pointed at a `default.xex` | — |
-| Packaging | the **debug APK builds** (Gradle, AGP, SDL3's Java classes, manifest, resources, signing) and is an artefact of every run; without the game it has no `libmain.so`, and the launcher says so | no EXE yet |
-| First-run ISO import | the disc image reader is **TEST VERIFIED** on the host JVM (`XboxIsoExtractorTest`, in CI); the launcher itself is BUILD VERIFIED (compiled by Gradle), not yet run on a device | not applicable |
-| Title linked (needs `default.xex`) | **blocked on the game files** | **blocked on the game files** |
-| Run to gameplay | not yet | not yet |
+| Codegen on `default.xex` | **TEST VERIFIED**: ran in CI on the executable in `game/` (16 s), and its output compiled into `libmain.so` | same, with a Windows-built tool |
+| Packaging | **BUILD VERIFIED**: the release and debug APKs with the recompiled game inside are artefacts of every run (57.6 MB); the launcher checks the player's ISO against the hash of the executable this build recompiled | **BUILD VERIFIED**: the EXE with the SDK's modules, 91 MB |
+| First-run ISO import | the reader is **TEST VERIFIED** on the host JVM and on a real disc: the launcher ran on a device, picked and extracted a real ISO, and found `default.xex` in the game folder | not applicable |
+| Title linked (`default.xex` in `game/`) | **BUILD VERIFIED** (run 46663776776) | **BUILD VERIFIED** (run 46663776776) |
+| Run to gameplay | not yet (no device here: the owner's first run is the test) | not yet (no desktop here) |
 
 Details and task-by-task status: `PORT_PROGRESS.md`. Blockers: `BLOCKERS.md`.
 

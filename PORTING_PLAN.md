@@ -64,7 +64,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-AND-07 | `XboxIsoExtractor` (XDVDFS/GDFX) and its host-JVM test, which builds disc images of its own |
 | WOS-AND-08 | The research behind the flow: `references/SKATE3_MOBILE_ISO_FLOW.md` |
 
-## Phase 5 — Windows x64 (done; CI builds the port code, EXE needs the title)
+## Phase 5 — Windows x64 (done; CI builds the tool, runs codegen and links the EXE)
 
 | Task | Output |
 |---|---|
@@ -82,7 +82,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-CI-05 | A job that builds and runs the host `rexglue` tool on every push (`scripts/ci/build-host-tool.sh`), so codegen's toolchain is verified before a title build needs it |
 | WOS-CI-06 | The scripts a title build depends on, tested without the title: `scripts/ci/test-fetch-game.sh` (the archive decrypt/extract/flatten paths) and `scripts/ci/test-sha256sums.sh` (both checksum listings) |
 
-## Phase 7 — Verification with the title (blocked on the executable)
+## Phase 7 — Verification with the title (codegen and the title-linked builds done; runs need a device and a desktop)
 
 | Task | Output |
 |---|---|
@@ -95,6 +95,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 ## Order of work and gates
 
 Phase 1–6 are independent of the game files and are complete to the extent CI can verify them.
-Phase 7 starts when the owner supplies `default.xex` (either locally or as the encrypted release
-asset). Every "verified" claim in PORT_PROGRESS.md names the level: IMPLEMENTED, BUILD VERIFIED
+Phase 7 began when the owner put `default.xex` in the repository (`722efe0`): codegen ran and both
+title-linked builds are green (run 46663776776); WOS-VER-03/04/05 need a desktop and a device,
+which this environment has neither of. Every "verified" claim in PORT_PROGRESS.md names the level: IMPLEMENTED, BUILD VERIFIED
 (CI), or TEST VERIFIED (device/run).

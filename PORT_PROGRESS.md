@@ -3,8 +3,9 @@
 Status vocabulary: **NOT STARTED** → **IN PROGRESS** → **IMPLEMENTED** (code written) →
 **BUILD VERIFIED** (compiled and linked by CI) → **TEST VERIFIED** (ran, and its checks passed);
 **BLOCKED** (with the blocker in BLOCKERS.md). Nothing is marked beyond what was actually
-observed. Last updated: 2026-12-01, after CI run 46634096114 (commit `5736381`), which is green
-on every job.
+observed. Last updated: 2026-12-01, after CI run 46663776776 (commit `df285e4`): every job green,
+and the first run in which the title was linked - codegen ran on the owner's `default.xex` and
+both the APK and the EXE built with the recompiled game inside.
 
 ## Summary
 
@@ -15,11 +16,11 @@ on every job.
 | arm64 fiber context switch (patch 0007) | TEST VERIFIED on an arm64 Linux CI runner (`tests/fiber_ucontext_test.cpp`: registers, FP/SIMD, signal masks, `uc_link`, ten arguments, `GetContext` resume, exit without `uc_link`) |
 | Host port (CMake, app glue, hooks, settings) | BUILD VERIFIED for both targets (port code only, no title) |
 | Touch controls | Model TEST VERIFIED (`tests/touch_test`, standard C++, CI); driver, overlay and listener BUILD VERIFIED for arm64 Android and Windows x64 |
-| Android packaging | The shell APK builds in CI (Gradle 8.14.3, AGP, SDL3's Java classes, manifest, resources, signing) and is offered as a debug APK; the **title-linked APK is blocked** on the game executable |
-| First run on the phone | The player chooses their own ISO, the app extracts it into private storage and plays from there: the reader is TEST VERIFIED on the host JVM, the launcher BUILD VERIFIED (compiled by Gradle) and not yet run on a device |
-| Codegen tool | `rexglue` **BUILD VERIFIED** on Linux x64 (clang 20) and runs; it has never seen a `default.xex` |
-| Windows x64 | SDK + port sources compile; the **EXE is blocked** on the game executable |
-| CI/CD | Green on every job at `8972257` (tests, host codegen tool, Android, Windows, checksums); failures surface as step annotations, which is how this sandbox reads them |
+| Android packaging | The **title-linked APK builds** (Gradle 8.14.3, AGP, NDK r30, SDL3's Java classes, manifest, resources, signing; run 46663776776): release and debug variants in the `…-Android-ARM64` artefact (57.6 MB), with the SHA-256 of the recompiled `default.xex` as an asset the launcher checks the player's disc against. Not yet run on a device |
+| First run on the phone | The player chooses their own ISO, the app extracts it into private storage and plays from there. **Run by the owner on a device** with the shell APK and a real ISO: the picker, the extraction and the installed-game detection worked (the launcher showed "Ready to play" with the game folder, and Play disabled only because that build held no game code) |
+| Codegen | **TEST VERIFIED** on the real executable: `rexglue codegen wos_manifest.toml` ran on the owner's `default.xex` (14.5 MB, Title ID 41560815) in CI on Linux x64 (the Android job) and on Windows (the Windows job's own tool build), in 16 s each, and its output compiled for arm64 Android and Windows x64 |
+| Windows x64 | The **title-linked EXE builds** (clang 22, Ninja, D3D12 renderer; run 46663776776) and is packaged with the SDK's modules in `…-Windows-x64` (91 MB). Not yet run on a desktop |
+| CI/CD | Green on every job at `df285e4` (tests, host codegen tool, Android with the title, Windows with the title, checksums); failures surface as step annotations, which is how this sandbox reads them |
 
 ## Tasks
 
@@ -41,7 +42,7 @@ on every job.
 | WOS-SDK-10 | `getcontext`/`setcontext`/`makecontext`/`swapcontext` for bionic (patch 0007) | **TEST VERIFIED** (arm64 Linux CI) | `tests/fiber_ucontext_test.cpp` in job "Fiber switch tests (arm64 Linux)"; the same test's logic also runs on x86_64 against glibc. Not covered: the Android runtime around the switch, and GCS (ARCHITECTURE.md) |
 | WOS-HOST-01 | Project CMake + presets | Done | `CMakeLists.txt`, `CMakePresets.json`; the Linux, arm64, Android and Windows configures all ran in CI |
 | WOS-HOST-02 | Project manifest | Done | `wos_manifest.toml` |
-| WOS-HOST-03 | App glue (`TitleApp` subclass, port logic) | BUILD VERIFIED | `src/main.cpp`, `src/wos/port.cpp`; compiled for arm64 Android and Windows x64 in CI |
+| WOS-HOST-03 | App glue (`TitleApp` subclass, port logic) | **BUILD VERIFIED** in the title build | `src/main.cpp`, `src/wos/port.cpp`; compiled and linked into the APK's `libmain.so` and the Windows EXE in run 46663776776 (its first compile, since only the title-linked target has `main.cpp`: the host target needed the game's name and, on Android, SDL3's include directories for the `SDL_main.h` rename) |
 | WOS-HOST-04 | Host path actions (Android folders → settings) | BUILD VERIFIED | `src/wos/paths.cpp`, `Port::Action` |
 | WOS-HOOK-01 | Hash table lookup hook `sub_82A1ACF0` | BUILD VERIFIED, not testable without the title | `src/hooks/hash_table.cpp` |
 | WOS-HOOK-02 | Unresolved indirect call handler | BUILD VERIFIED | `src/hooks/unresolved.cpp`; needs patch 0004 |
@@ -58,22 +59,22 @@ on every job.
 | WOS-AND-01 | Gradle project | BUILD VERIFIED | `android/`; `gradle :app:assembleRelease` ran in CI |
 | WOS-AND-02 | Manifest, resources, icon | BUILD VERIFIED | `android/app/src/main/`; packaged by the shell APK build |
 | WOS-AND-03 | `MainActivity` | BUILD VERIFIED | compiled by Gradle in the shell build (Java 17, AGP); its runtime behaviour needs a device |
-| WOS-AND-04 | Host codegen tool for Android cross builds | **BUILD VERIFIED** | `scripts/ci/build-host-tool.sh`: clang 20 from apt.llvm.org, the SDK's host dependencies, the `rexglue` target (549 build steps), then the tool's `--help`. The job "Host codegen tool (Linux x64)" runs it on every push; the Android job calls the same script before codegen. Pointing it at a `default.xex` is still blocked (B-01) |
+| WOS-AND-04 | Host codegen tool for Android cross builds | **BUILD VERIFIED** | `scripts/ci/build-host-tool.sh`: clang 20 from apt.llvm.org, the SDK's host dependencies, the `rexglue` target (549 build steps), then the tool's `--help`. The job "Host codegen tool (Linux x64)" runs it on every push; the Android job calls the same script before codegen - and did, on the real executable (WOS-VER-01) |
 | WOS-AND-05 | Android shell APK (no title) | BUILD VERIFIED, and an artefact of every run | the shell step builds the **debug** APK (`:app:assembleDebug`), which the Package step offers as `…-Android-ARM64-debug.apk` with a README saying it holds no game code |
-| WOS-AND-06 | The launcher: choose the ISO once, then play | IMPLEMENTED; BUILD VERIFIED by Gradle; not run on a device | `android/…/LauncherActivity.java`: the app's entry, Android's file picker, extraction into a staging folder renamed into place, free-space check, executable compared with the build's SHA-256, Play starts the SDL activity; a build without the game says so and keeps Play disabled |
-| WOS-AND-07 | The disc image reader (XDVDFS/GDFX) | **TEST VERIFIED** on the host JVM | `XboxIsoExtractor.java` + `XboxIsoExtractorTest.java` (7 tests: byte-for-byte extraction, a known layout's partition offset, an unknown one through the scan, no executable, an unsafe name, a truncated image, a file that is not an image); `gradle :app:testDebugUnitTest`, run by the Android job |
+| WOS-AND-06 | The launcher: choose the ISO once, then play | **TEST VERIFIED** on the owner's device for the import half | `android/…/LauncherActivity.java`: the app's entry, Android's file picker, extraction into a staging folder renamed into place, free-space check, executable compared with the build's SHA-256, Play starts the SDL activity. The owner ran the shell APK on a device with a real ISO: the disc was extracted and the launcher showed "Ready to play" (Play disabled there by design: that build held no game code). The Play button's path has the title-linked APK as its first test |
+| WOS-AND-07 | The disc image reader (XDVDFS/GDFX) | **TEST VERIFIED** on the host JVM, and on a real disc | `XboxIsoExtractor.java` + `XboxIsoExtractorTest.java` (7 tests: byte-for-byte extraction, a known layout's partition offset, an unknown one through the scan, no executable, an unsafe name, a truncated image, a file that is not an image) in the Android job; the owner's device run extracted a real ISO to the end |
 | WOS-AND-08 | Research: how a port of this kind takes the player's ISO | Done | `references/SKATE3_MOBILE_ISO_FLOW.md` (Buku313/Skate3-Mobile: the same SDK, the same flow); `references/REFERENCE_ANALYSIS.md` reference 6 |
 | WOS-WIN-01 | Windows preset and target | BUILD VERIFIED | `port-code-only` build of every SDK library and module with clang 22 on `windows-latest` |
-| WOS-WIN-02 | Windows packaging | IMPLEMENTED; the folder and its checksums are produced in CI | workflow "Package" step + `scripts/ci/sha256sums.sh`; an EXE to package waits for the title |
+| WOS-WIN-02 | Windows packaging | **BUILD VERIFIED** | workflow "Package" step + `scripts/ci/sha256sums.sh`: the EXE, the SDK's modules and SDL3 are staged under `bin/` by the SDK's own target setup and copied into the `…-Windows-x64` folder with its checksums (91 MB in run 46663776776) |
 | WOS-CI-01 | Workflow (tests, host tool, Android, Windows, checksums, release) | Done | `.github/workflows/build.yml`; green at `8972257` (six jobs, release skipped off a tag) |
 | WOS-CI-02 | Optional APK signing from `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` | Done | the "Prepare the signing key" step decodes the secret to a file and passes it to Gradle; without it the debug key signs |
-| WOS-CI-03 | Optional title build from the encrypted game asset | Logic TEST VERIFIED; the download and the codegen it gates have not run | `scripts/fetch-game.sh` against a synthetic archive (`scripts/ci/test-fetch-game.sh`, run by the tests job): both archive layouts decrypt and extract byte identical, a wrong key and a missing secret fail without leaving a partial `game/`. A real release asset and `default.xex` are still needed for the rest (B-01) |
+| WOS-CI-03 | Title build from the encrypted game asset | Logic TEST VERIFIED; this path has not run (the executable came in through the repository) | `scripts/fetch-game.sh` against a synthetic archive (`scripts/ci/test-fetch-game.sh`, run by the tests job): both archive layouts decrypt and extract byte identical, a wrong key and a missing secret fail without leaving a partial `game/`. The jobs try `game/default.xex` in the checkout first, then the `WOS_GAME_*` secrets |
 | WOS-CI-04 | Failures readable without the job log | Done | `scripts/ci/annotate.sh` posts a failed step's error lines as annotations (compiler errors, `FAIL:` test lines, ctest summaries) |
-| WOS-VER-01 | Codegen run on `default.xex` | BLOCKED (B-01) | — |
-| WOS-VER-02 | APK and EXE with the title linked | BLOCKED (B-01) | — |
-| WOS-VER-03 | Windows run to gameplay | BLOCKED (B-01) | — |
-| WOS-VER-04 | Android device run to gameplay with touch and pad | BLOCKED (B-01, B-02) | — |
-| WOS-VER-05 | Default tuning | BLOCKED (B-01) | — |
+| WOS-VER-01 | Codegen run on `default.xex` | **TEST VERIFIED** | the owner's executable (`game/default.xex`, 14,528,512 bytes, SHA-256 `6ae1a9e3…`, Title ID 41560815) is in the repository as of `722efe0`; runs 46659166568 and 46663776776 ran `rexglue codegen wos_manifest.toml` on it (Linux x64 tool in the Android job, a Windows-built tool in the Windows job), 16 s each, and `generated/wos` compiled and linked for both targets |
+| WOS-VER-02 | APK and EXE with the title linked | **BUILD VERIFIED** | run 46663776776: `…-Android-ARM64` (57.6 MB: release and debug APK, `libmain.so` with the recompiled game, the executable's hash as an asset) and `…-Windows-x64` (91 MB: the EXE, the SDK's modules, SDL3). The first attempt (`46659166568`) failed only in `src/main.cpp`, never compiled before (see WOS-HOST-03) |
+| WOS-VER-03 | Windows run to gameplay | NOT STARTED | needs a desktop run by the owner with the game's files in `game/` next to the EXE |
+| WOS-VER-04 | Android device run to gameplay with touch and pad | NOT STARTED | needs the title-linked APK on the owner's device with the ISO imported; what the SDK does on a device at runtime (module loading by soname, the Vulkan surface, the touch driver) has never run (B-05) |
+| WOS-VER-05 | Default tuning | NOT STARTED | after the first runs: function discovery gaps show up as unresolved calls in the log, to be added to `wos_manifest.toml` |
 
 ## CI log
 
@@ -93,7 +94,9 @@ on every job.
 | 46636419900 | fb38bef | **all six jobs ✓** | — |
 | 46641005926 | d0f2fd3 | Android ✗ (the other jobs ✓, Windows x64 ✓) | two Java API mistakes in the new files, both caught by javac: `SeekableByteChannel` has no `read(dst, position)` - it is `FileChannel` that does - and `ParcelFileDescriptor.getFileChannel()` is hidden API; the channel is taken from a stream on the descriptor's `FileDescriptor` |
 | 46643285803 | 2ff17d1 | **all jobs ✓**: the shell APK now also builds the debug variant, and the reader's seven JVM tests run and pass | fixed the two API errors; wrote `SKATE3_MOBILE_ISO_FLOW.md` |
-| 46645709097 | c1a131a | **all six jobs ✓** (Android with the test-count guard) | the Android job now fails when Gradle reports fewer than seven tests, so a skipped test task cannot pass for free; Windows x64 ✓ too (the run finished all six jobs green)
+| 46645709097 | c1a131a | **all six jobs ✓** (Android with the test-count guard) |
+| 46659166568 | 2aaac8e | Android ✗, Windows ✗ (the other jobs ✓) | **the first title build**: codegen ran on the owner's `default.xex` on both (16 s), and the generated code compiled - then `src/main.cpp`, which only the title-linked target has and which had therefore never been compiled, failed: `WOS_GAME_TITLE` was defined on `wos_common` only, and on Android `SDL3/SDL_main.h` was not on the include path (the host never links SDL3, so it had none of SDL's include directories) |
+| 46663776776 | df285e4 | **all six jobs ✓, title linked**: the APK (57.6 MB) and the EXE (91 MB) built with the recompiled game | — | the Android job now fails when Gradle reports fewer than seven tests, so a skipped test task cannot pass for free; Windows x64 ✓ too (the run finished all six jobs green)
 
 Cancelled runs (`46617355436`, `46620096578`) were superseded by the next push; the workflow
 cancels what a newer commit replaces.
