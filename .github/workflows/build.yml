@@ -254,6 +254,14 @@ jobs:
           if [ "${{ steps.game.outputs.game }}" = present ] && [ -f "$apk" ]; then
             cp "$apk" "$name/$name.apk"
             [ -f "$debug_apk" ] && cp "$debug_apk" "$name/$name-debug.apk"
+            # What the APK carries, as an annotation: the native libraries (libmain.so and the SDK's
+            # runtime modules, which the game loads by name) and the executable's hash asset are
+            # what a first run depends on, and an annotation is readable without the artefact.
+            libs="$(unzip -Z1 "$apk" | grep '^lib/arm64-v8a/' | sed 's#^lib/arm64-v8a/##' | sort | tr '\n' ' ')"
+            assets="$(unzip -Z1 "$apk" | grep '^assets/' | tr '\n' ' ')"
+            printf '::notice title=APK native libraries::%s\n' "$libs"
+            printf '::notice title=APK assets::%s\n' "$assets"
+            unzip -Z1 "$apk" | grep '^lib/arm64-v8a/' | sed 's#^lib/arm64-v8a/#- #' >> "$GITHUB_STEP_SUMMARY"
             cat > "$name/README.txt" <<'EOF'
           Spider-Man: Web of Shadows (Xbox 360 version, recompiled) for Android arm64.
 
