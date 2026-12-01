@@ -3,7 +3,7 @@
 Status vocabulary: **NOT STARTED** → **IN PROGRESS** → **IMPLEMENTED** (code written) →
 **BUILD VERIFIED** (compiled and linked by CI) → **TEST VERIFIED** (ran, and its checks passed);
 **BLOCKED** (with the blocker in BLOCKERS.md). Nothing is marked beyond what was actually
-observed. Last updated: 2026-12-01, after CI run 46630463470 (commit `8972257`), which is green
+observed. Last updated: 2026-12-01, after CI run 46634096114 (commit `5736381`), which is green
 on every job.
 
 ## Summary
@@ -85,6 +85,8 @@ on every job.
 | 46626930154 | beb38f1 | new "Host codegen tool" job ✗ (the other five ✓) | the codegen tool's recipe had never run: it needed libusb-1.0-0-dev for SDL3, and annotate.sh had to show the log's tail for a failure that names no error |
 | 46628804037 | b2af65c | host tool ✗ | the build had succeeded (549 steps) but the SDK writes its binaries into its own tree's `out/linux-amd64/`, not the build directory |
 | 46630463470 | 8972257 | **all jobs ✓** | — |
+| 46634096114 | 5736381 | **all jobs ✓** (tests now also run the fetch-game and checksum script tests) | the checksum listings had two defects a green job hid: a package's list included itself, and the release listing gained a `-` line for standard input |
+
 
 Cancelled runs (`46617355436`, `46620096578`) were superseded by the next push; the workflow
 cancels what a newer commit replaces.

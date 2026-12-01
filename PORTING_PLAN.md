@@ -12,7 +12,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-A-03 | Toolchain and dependency inventory; NDK/LLVM/SDK versions — `references/TOOLS_AND_DEPENDENCIES.md` |
 | WOS-A-04 | SDK API surface for the host: `TitleApp`, module/driver system, HID `IInputDriver`, UI events, overlays, settings layers, hook macros — summarized in ARCHITECTURE.md §3 |
 
-## Phase 1 — SDK enablement for Android (done, CI-verified in Phase 4)
+## Phase 1 — SDK enablement for Android (done; every library compiles for arm64 in CI, patch 0007's switch tested on arm64)
 
 | Task | Output |
 |---|---|
@@ -24,6 +24,8 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-SDK-06 | Patch 0005: module `dlopen` by soname fallback for APK-packaged libraries |
 | WOS-SDK-07 | Patch 0006: `REXGLUE_HOST_TOOL` for cross builds (codegen runs on the host) |
 | WOS-SDK-08 | `scripts/sdk_patches/edit_sdk.py` (anchor-checked source), `regenerate.sh`, `scripts/apply-sdk-patches.sh` (idempotent) |
+| WOS-SDK-09 | The series against the whole SDK for arm64: bionic's missing robust mutexes, `renameat2`, `iconv`, the thread-name path upstream never compiled for Android (CI-verified) |
+| WOS-SDK-10 | Patch 0007: `getcontext`/`setcontext`/`makecontext`/`swapcontext` for bionic on the kernel `ucontext_t` (`src/base/fiber_ucontext_aarch64.*`), with `tests/fiber_ucontext_test.cpp` (TEST VERIFIED on an arm64 CI runner) |
 
 ## Phase 2 — Host port (done; builds verified in CI without the title)
 
@@ -65,13 +67,16 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-WIN-01 | `windows-x64` preset (clang, Ninja), `WIN32` executable named after the game, runtime staging by `rexglue_setup_target` |
 | WOS-WIN-02 | Packaging: `bin/` folder → `Spiderman-Web-Of-Shadows-Windows-x64.zip` with README and checksums |
 
-## Phase 6 — CI/CD (done, iterating)
+## Phase 6 — CI/CD (done; six jobs green, release waits for a `v*` tag)
 
 | Task | Output |
 |---|---|
 | WOS-CI-01 | `.github/workflows/build.yml`: tests, Android, Windows, checksums, release on `v*`; push/PR/tag/dispatch triggers; build summary |
 | WOS-CI-02 | Optional signing from secrets `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` (falls back to the debug key) — see PORT_PROGRESS.md for the exact wiring |
 | WOS-CI-03 | Optional title build from the owner's encrypted game archive (`WOS_GAME_RELEASE`, `WOS_GAME_ASSET`, `WOS_GAME_KEY`) via `scripts/fetch-game.sh` |
+| WOS-CI-04 | `scripts/ci/annotate.sh`: a failed step's error lines (and its log's tail) as annotations, the only part of a job this sandbox can read |
+| WOS-CI-05 | A job that builds and runs the host `rexglue` tool on every push (`scripts/ci/build-host-tool.sh`), so codegen's toolchain is verified before a title build needs it |
+| WOS-CI-06 | The scripts a title build depends on, tested without the title: `scripts/ci/test-fetch-game.sh` (the archive decrypt/extract/flatten paths) and `scripts/ci/test-sha256sums.sh` (both checksum listings) |
 
 ## Phase 7 — Verification with the title (blocked on the executable)
 
