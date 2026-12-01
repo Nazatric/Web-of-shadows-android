@@ -257,9 +257,9 @@ jobs:
         shell: bash
         run: |
           if [ "${{ steps.game.outputs.game }}" = present ]; then
-            scripts/ci/annotate.sh cmake --preset windows-x64
+            scripts/ci/annotate.sh timeout 1500 cmake --preset windows-x64
           else
-            scripts/ci/annotate.sh cmake --preset port-code-only
+            scripts/ci/annotate.sh timeout 1500 cmake --preset port-code-only
           fi
 
       - name: Build

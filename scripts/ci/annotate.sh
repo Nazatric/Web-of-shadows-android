@@ -39,7 +39,15 @@ while IFS= read -r entry; do
     printf '::error title=%s,file=%s,line=%s::%s\n' "build error $n" "step log" "$line_number" "$text"
   fi
 done < /tmp/wos-errors.txt
-if [ "$n" -eq 0 ]; then
+if [ "$status" -eq 124 ]; then
+  # Killed by timeout(1): the tail of the log says where it stopped.
+  tail -n 8 "$log" | cut -c1-300 | while IFS= read -r line; do
+    printf '::error title=timed out::%s\n' "$line"
+  done
+elif [ "$n" -eq 0 ]; then
   echo "::error::The step failed with exit code $status and no line named the error; see the job log."
+  tail -n 5 "$log" | cut -c1-300 | while IFS= read -r line; do
+    printf '::error title=log tail::%s\n' "$line"
+  done
 fi
 exit "$status"
