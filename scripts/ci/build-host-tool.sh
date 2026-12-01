@@ -41,16 +41,23 @@ cmake -S "$sdk_dir" -B "$build_dir" -G Ninja \
   -DREXGLUE_GCC_INSTALL_DIR="$gcc_dir"
 cmake --build "$build_dir" --target rexglue
 
+# The SDK sets its own runtime output directory (its tree's out/<platform>/), so the tool is not
+# under the build directory. Look in both, and take an executable named exactly rexglue first: a
+# debug or RelWithDebInfo build would carry the SDK's postfix instead.
 tool=""
-for candidate in $(find "$build_dir" -type f -name 'rexglue*' 2>/dev/null); do
-  if [ -x "$candidate" ]; then
-    tool="$candidate"
-    break
-  fi
+for candidate in $(find "$build_dir" "$sdk_dir/out" -type f -name rexglue -perm -u+x 2>/dev/null); do
+  tool="$candidate"
+  break
 done
 if [ -z "$tool" ]; then
+  for candidate in $(find "$build_dir" "$sdk_dir/out" -type f -name 'rexglue*' -perm -u+x 2>/dev/null); do
+    tool="$candidate"
+    break
+  done
+fi
+if [ -z "$tool" ]; then
   echo "the build produced no executable named rexglue*; what it did produce:" >&2
-  find "$build_dir" -maxdepth 3 -type f -perm -u+x 2>/dev/null | head -n 10 >&2
+  find "$build_dir" "$sdk_dir/out" -type f -perm -u+x 2>/dev/null | sed -n 1,10p >&2
   exit 1
 fi
 tool="$(cd "$(dirname "$tool")" && pwd)/$(basename "$tool")"
