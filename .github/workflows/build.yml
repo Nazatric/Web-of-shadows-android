@@ -60,6 +60,25 @@ jobs:
           fi
           scripts/ci/annotate.sh ctest --test-dir out/tests --output-on-failure
 
+  # Codegen is the step a title build cannot do without, and its recipe (clang 20 from apt.llvm.org,
+  # libstdc++ headers from a GCC install) only runs once the game files are available. This job
+  # runs it on every push, so the day the owner supplies the dump is not the day it breaks.
+  host-tool:
+    name: Host codegen tool (Linux x64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply the SDK patches
+        run: scripts/ci/annotate.sh scripts/apply-sdk-patches.sh
+
+      - name: Build and run rexglue
+        shell: bash
+        run: scripts/ci/annotate.sh scripts/ci/build-host-tool.sh
+
   android:
     name: Android arm64 APK
     runs-on: ubuntu-24.04
@@ -108,25 +127,13 @@ jobs:
           packages: 'ndk;${{ env.NDK_VERSION }} cmake;${{ env.CMAKE_VERSION }} platforms;android-34 build-tools;34.0.0'
           log-accepted-android-sdk-licenses: false
 
+      # scripts/ci/build-host-tool.sh is the whole recipe; the "Host codegen tool" job runs the
+      # same script on every push, so the toolchain this step needs is known to work before a
+      # title build ever asks for it.
       - name: Build the host rexglue tool (codegen runs on the host)
         if: steps.game.outputs.game == 'present'
         shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y wget gnupg lsb-release ninja-build libgtk-3-dev libx11-dev \
-            libxcb1-dev libx11-xcb-dev libxss-dev libwayland-dev libxkbcommon-dev libdecor-0-dev \
-            libasound2-dev libpulse-dev libpipewire-0.3-dev
-          wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 20
-          sudo apt-get install -y clang-20 lld-20 g++-13 libstdc++-13-dev
-          gcc_dir="/usr/lib/gcc/$(g++-13 -dumpmachine)/13"
-          scripts/ci/annotate.sh cmake -S third_party/rexglue-sdk -B out/host-tool -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_ENABLE_TRACY=OFF \
-            -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
-            -DREXGLUE_GCC_INSTALL_DIR="$gcc_dir"
-          scripts/ci/annotate.sh cmake --build out/host-tool --target rexglue
-          tool="$(find out/host-tool -type f -name rexglue | head -n1)"
-          test -x "$tool"
-          echo "WOS_HOST_TOOL=$PWD/$tool" >> "$GITHUB_ENV"
+        run: scripts/ci/annotate.sh scripts/ci/build-host-tool.sh
 
       - name: Codegen
         if: steps.game.outputs.game == 'present'

@@ -69,7 +69,10 @@ src/hooks             src/touch (code module)   RexApp lifecycle        SDK runt
   `getcontext`/`setcontext`/`makecontext`/`swapcontext`, so patch 0007 adds them for arm64 on the
   same kernel `ucontext_t` (`src/base/fiber_ucontext_aarch64.*`): the switch in assembly saves and
   resumes the callee-saved state in `uc_mcontext` (a `struct sigcontext`), with the FP/SIMD state
-  as the `fpsimd_context` record a signal frame carries; `MakeContext` follows glibc's (x19 =
+  as the `fpsimd_context` record a signal frame carries. As in glibc's `getcontext`/`swapcontext`,
+  the saved `x0` is written as 0 — the value a resumed context returns — and `x0..x7` of the
+  context entered are restored, which is how a made context receives its arguments (the arm64 CI
+  run caught exactly that: ten arguments, eight of them lost). `MakeContext` follows glibc's (x19 =
   `uc_link`, x20 = the function, eight arguments in x0..x7, the rest on a 16 byte aligned stack,
   the entry stub continuing in `uc_link` or exiting). `fiber_posix.cpp` maps the POSIX names onto
   them for Android only, so the Linux build is untouched. `tests/fiber_ucontext_test.cpp` runs the

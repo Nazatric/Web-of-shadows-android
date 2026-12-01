@@ -1,21 +1,23 @@
 # Port progress
 
 Status vocabulary: **NOT STARTED** → **IN PROGRESS** → **IMPLEMENTED** (code written) →
-**BUILD VERIFIED** (compiled and linked by CI) → **TEST VERIFIED** (ran on a device/desktop with the
-title); **BLOCKED** (with the blocker in BLOCKERS.md). Nothing is marked beyond what was actually
-observed. Last updated: 2026-12-01.
+**BUILD VERIFIED** (compiled and linked by CI) → **TEST VERIFIED** (ran, and its checks passed);
+**BLOCKED** (with the blocker in BLOCKERS.md). Nothing is marked beyond what was actually
+observed. Last updated: 2026-12-01, after CI run 46623917703 (commit `10bb576`), which is green
+on every job.
 
 ## Summary
 
 | Area | State |
 |---|---|
 | Analysis, references, toolchain | Done (documents) |
-| SDK Android patches (6) | IMPLEMENTED, apply cleanly on v0.12.0 (verified locally); BUILD VERIFIED pending the Android CI job's result |
-| Host port (CMake, app glue, hooks, settings) | IMPLEMENTED; BUILD VERIFIED pending the Windows/Android CI jobs (port code only, no title) |
-| Touch controls | Model TEST VERIFIED by `tests/touch_test` in CI (standard C++); integration (driver, overlay, listener) IMPLEMENTED, BUILD VERIFIED pending CI |
-| Android packaging | IMPLEMENTED; APK **blocked** on the game executable |
-| Windows x64 | IMPLEMENTED; EXE **blocked** on the game executable |
-| CI/CD | Running on every push; iterating on failures |
+| SDK Android patches (7) | BUILD VERIFIED: with the series applied, every SDK library and module compiles for arm64 Android (NDK r30, clang 21) and for Windows x64 (clang 22) in CI |
+| arm64 fiber context switch (patch 0007) | TEST VERIFIED on an arm64 Linux CI runner (`tests/fiber_ucontext_test.cpp`: registers, FP/SIMD, signal masks, `uc_link`, ten arguments, `GetContext` resume, exit without `uc_link`) |
+| Host port (CMake, app glue, hooks, settings) | BUILD VERIFIED for both targets (port code only, no title) |
+| Touch controls | Model TEST VERIFIED (`tests/touch_test`, standard C++, CI); driver, overlay and listener BUILD VERIFIED for arm64 Android and Windows x64 |
+| Android packaging | The shell APK builds in CI (Gradle 8.14.3, AGP, SDL3's Java classes, manifest, resources, signing); the **title-linked APK is blocked** on the game executable |
+| Windows x64 | SDK + port sources compile; the **EXE is blocked** on the game executable |
+| CI/CD | Green on every job at `10bb576`; failures surface as step annotations, which is how this sandbox reads them |
 
 ## Tasks
 
@@ -26,37 +28,40 @@ observed. Last updated: 2026-12-01.
 | WOS-A-03 | Tools and dependencies | Done | references/TOOLS_AND_DEPENDENCIES.md |
 | WOS-A-04 | SDK API study for the host | Done | ARCHITECTURE.md §3 |
 | WOS-SDK-01 | SDK submodule at v0.12.0 (80d48f47) | Done | `third_party/rexglue-sdk`, `.gitmodules` |
-| WOS-SDK-02 | Patch 0001 base Android shims | IMPLEMENTED | `patches/rexglue-sdk/0001-*.patch`; applies cleanly (local `git apply --check`) |
-| WOS-SDK-03 | Patch 0002 CMake Android platform, 16 KiB pages | IMPLEMENTED | idem |
-| WOS-SDK-04 | Patch 0003 Android surface + SDL3 touch events | IMPLEMENTED | idem |
-| WOS-SDK-05 | Patch 0004 unresolved function handler hook | IMPLEMENTED | idem |
-| WOS-SDK-06 | Patch 0005 module dlopen by soname on Android | IMPLEMENTED | idem |
-| WOS-SDK-07 | Patch 0006 cross-build host tool option | IMPLEMENTED | idem |
-| WOS-SDK-08 | Patch tooling (edit_sdk.py, regenerate.sh, apply script) | Done | `scripts/sdk_patches/`, `scripts/apply-sdk-patches.sh`; series verified to apply in order and idempotently |
-| WOS-SDK-09 | SDK compiles for arm64 Android with the NDK r30 toolchain | IN PROGRESS | CI job "Android arm64 APK" builds `wos_common` (SDK included) — see the latest run |
-| WOS-HOST-01 | Project CMake + presets | IMPLEMENTED | `CMakeLists.txt`, `CMakePresets.json`; touch-only configure verified locally |
-| WOS-HOST-02 | Project manifest | IMPLEMENTED | `wos_manifest.toml` |
-| WOS-HOST-03 | App glue (`TitleApp` subclass, port logic) | IMPLEMENTED | `src/main.cpp`, `src/wos/port.cpp`; compile verified by CI (pending) |
-| WOS-HOST-04 | Host path actions (Android folders → settings) | IMPLEMENTED | `src/wos/paths.cpp`, `Port::Action` |
-| WOS-HOOK-01 | Hash table lookup hook `sub_82A1ACF0` | IMPLEMENTED (not testable without the title) | `src/hooks/hash_table.cpp` |
-| WOS-HOOK-02 | Unresolved indirect call handler | IMPLEMENTED | `src/hooks/unresolved.cpp`; needs patch 0004 |
-| WOS-SET-01 | Settings defaults and `touch.*` owner | IMPLEMENTED | `src/wos/port.cpp` (title layer), `src/touch/settings.cpp` |
+| WOS-SDK-02 | Patch 0001 base Android shims | Done (BUILD VERIFIED) | `patches/rexglue-sdk/0001-*.patch`; grew with each CI round: bionic's missing robust mutexes, `renameat2`, `iconv`, the never-compiled thread-name path, and the `-Werror` unused/shadow errors in Android-only branches |
+| WOS-SDK-03 | Patch 0002 CMake Android platform, 16 KiB pages | Done (BUILD VERIFIED) | idem |
+| WOS-SDK-04 | Patch 0003 Android surface + SDL3 touch events | Done (BUILD VERIFIED) | idem; `SDL_EVENT_FINGER_CANCELED` is SDL3's spelling |
+| WOS-SDK-05 | Patch 0004 unresolved function handler hook | Done (BUILD VERIFIED) | idem |
+| WOS-SDK-06 | Patch 0005 module dlopen by soname on Android | Done (BUILD VERIFIED) | idem |
+| WOS-SDK-07 | Patch 0006 cross-build host tool option | Done (BUILD VERIFIED) | idem |
+| WOS-SDK-08 | Patch tooling (edit_sdk.py, regenerate.sh, apply script) | Done | `scripts/sdk_patches/`, `scripts/apply-sdk-patches.sh`; the series applies in order in CI on Linux, arm64 Linux and Windows |
+| WOS-SDK-09 | SDK compiles for arm64 Android with the NDK r30 toolchain | **BUILD VERIFIED** | CI run 46623917703, job "Android arm64 APK", step "Build the port sources only": the default target (every SDK library and module) with `-k 0`, then the AGP-driven CMake build of the same tree |
+| WOS-SDK-10 | `getcontext`/`setcontext`/`makecontext`/`swapcontext` for bionic (patch 0007) | **TEST VERIFIED** (arm64 Linux CI) | `tests/fiber_ucontext_test.cpp` in job "Fiber switch tests (arm64 Linux)"; the same test's logic also runs on x86_64 against glibc. Not covered: the Android runtime around the switch, and GCS (ARCHITECTURE.md) |
+| WOS-HOST-01 | Project CMake + presets | Done | `CMakeLists.txt`, `CMakePresets.json`; the Linux, arm64, Android and Windows configures all ran in CI |
+| WOS-HOST-02 | Project manifest | Done | `wos_manifest.toml` |
+| WOS-HOST-03 | App glue (`TitleApp` subclass, port logic) | BUILD VERIFIED | `src/main.cpp`, `src/wos/port.cpp`; compiled for arm64 Android and Windows x64 in CI |
+| WOS-HOST-04 | Host path actions (Android folders → settings) | BUILD VERIFIED | `src/wos/paths.cpp`, `Port::Action` |
+| WOS-HOOK-01 | Hash table lookup hook `sub_82A1ACF0` | BUILD VERIFIED, not testable without the title | `src/hooks/hash_table.cpp` |
+| WOS-HOOK-02 | Unresolved indirect call handler | BUILD VERIFIED | `src/hooks/unresolved.cpp`; needs patch 0004 |
+| WOS-SET-01 | Settings defaults and `touch.*` owner | BUILD VERIFIED | `src/wos/port.cpp` (title layer), `src/touch/settings.cpp` |
 | WOS-TOUCH-01 | Layout model + JSON | TEST VERIFIED | `tests/touch_test.cpp` (round trip, partial layouts, defaults) |
 | WOS-TOUCH-02 | Pointer → pad state machine | TEST VERIFIED | `tests/touch_test.cpp` (multi-touch, sticks, deadzone, triggers, enable flag) — also run locally under ASan/UBSan |
-| WOS-TOUCH-03 | HID driver + code module | IMPLEMENTED | `src/touch/driver.cpp`, `module.cpp`; compile pending CI |
-| WOS-TOUCH-04 | UI event listener | IMPLEMENTED | `src/touch/listener.cpp` |
-| WOS-TOUCH-05 | Overlay + layout editor | IMPLEMENTED | `src/touch/overlay.cpp` (ImGui) |
-| WOS-TOUCH-06 | Touch model tests in CI | Done | job "Touch model tests" — passed on run 1 |
-| WOS-TOUCH-07 | Gamepad alongside touch | IMPLEMENTED (by configuration) | `hid.drivers=touch,sdl3`, `hid.shared_pads=true` |
-| WOS-AND-01 | Gradle project | IMPLEMENTED | `android/`; first CI run reached Gradle setup (wrapper validation error, fixed) |
-| WOS-AND-02 | Manifest, resources, icon | IMPLEMENTED | `android/app/src/main/` |
-| WOS-AND-03 | `MainActivity` | IMPLEMENTED (Java, not compiled yet) | compiled by the Gradle job once a title build runs; syntax reviewed only |
-| WOS-AND-04 | Host codegen tool for Android cross builds | IMPLEMENTED (workflow) | CI builds `rexglue` with clang-20 when the game is present |
-| WOS-WIN-01 | Windows preset and target | IMPLEMENTED | `CMakePresets.json`, `CMakeLists.txt`; CI job pending |
-| WOS-WIN-02 | Windows packaging | IMPLEMENTED | workflow "Package" step |
-| WOS-CI-01 | Workflow (tests, Android, Windows, checksums, release) | Done, iterating | `.github/workflows/build.yml` |
-| WOS-CI-02 | Optional APK signing from `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` | IN PROGRESS | `android/app/build.gradle` reads `WOS_KEYSTORE_FILE` + the three passwords; the workflow step that decodes the base64 secret to the file is being added |
-| WOS-CI-03 | Optional title build from the encrypted game asset | IMPLEMENTED | `scripts/fetch-game.sh` |
+| WOS-TOUCH-03 | HID driver + code module | BUILD VERIFIED | `src/touch/driver.cpp`, `module.cpp`; compiled for arm64 Android and Windows x64 in CI |
+| WOS-TOUCH-04 | UI event listener | BUILD VERIFIED | `src/touch/listener.cpp` |
+| WOS-TOUCH-05 | Overlay + layout editor | BUILD VERIFIED | `src/touch/overlay.cpp` (ImGui) |
+| WOS-TOUCH-06 | Touch model tests in CI | Done | job "Touch model tests" — green on every run since the first |
+| WOS-TOUCH-07 | Gamepad alongside touch | IMPLEMENTED (by configuration) | `hid.drivers=touch,sdl3`, `hid.shared_pads=true`; needs the title to observe |
+| WOS-AND-01 | Gradle project | BUILD VERIFIED | `android/`; `gradle :app:assembleRelease` ran in CI |
+| WOS-AND-02 | Manifest, resources, icon | BUILD VERIFIED | `android/app/src/main/`; packaged by the shell APK build |
+| WOS-AND-03 | `MainActivity` | BUILD VERIFIED | compiled by Gradle in the shell build (Java 17, AGP); its runtime behaviour needs a device |
+| WOS-AND-04 | Host codegen tool for Android cross builds | IMPLEMENTED (workflow) | CI builds `rexglue` with clang-20 when the game is present; that branch has not run yet |
+| WOS-AND-05 | Android shell APK (no title) | BUILD VERIFIED | step "Build the Android shell without the title" produces `app-release.apk`; it is not published, since it has no `libmain.so` |
+| WOS-WIN-01 | Windows preset and target | BUILD VERIFIED | `port-code-only` build of every SDK library and module with clang 22 on `windows-latest` |
+| WOS-WIN-02 | Windows packaging | IMPLEMENTED | workflow "Package" step; waits for an EXE to package |
+| WOS-CI-01 | Workflow (tests, Android, Windows, checksums, release) | Done | `.github/workflows/build.yml`; green at `10bb576` |
+| WOS-CI-02 | Optional APK signing from `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` | Done | the "Prepare the signing key" step decodes the secret to a file and passes it to Gradle; without it the debug key signs |
+| WOS-CI-03 | Optional title build from the encrypted game asset | IMPLEMENTED | `scripts/fetch-game.sh`; the branch has not run (no secrets set) |
+| WOS-CI-04 | Failures readable without the job log | Done | `scripts/ci/annotate.sh` posts a failed step's error lines as annotations (compiler errors, `FAIL:` test lines, ctest summaries) |
 | WOS-VER-01 | Codegen run on `default.xex` | BLOCKED (B-01) | — |
 | WOS-VER-02 | APK and EXE with the title linked | BLOCKED (B-01) | — |
 | WOS-VER-03 | Windows run to gameplay | BLOCKED (B-01) | — |
@@ -65,7 +70,15 @@ observed. Last updated: 2026-12-01.
 
 ## CI log
 
-| Run | Commit | Tests | Android | Windows | Notes |
-|---|---|---|---|---|---|
-| 1 (46600902761) | 0cc424a | pass | fail at "Set up Gradle" (wrapper validation of SDL's jar) | fail at "Apply the SDK patches" (CRLF working tree) | checksums failed for lack of artifacts |
-| 2 (46606924189) | 4b50f8a | pass | running | running | fixes for run 1 |
+| Run | Commit | Result | What it fixed or found |
+|---|---|---|---|
+| 46600902761 | 0cc424a | tests ✓, Android ✗ (Gradle wrapper validation of SDL's jar), Windows ✗ (CRLF working tree) | wrapper validation off; LF working tree on the Windows runner |
+| 46611376650 | d85fe0c | ✓ port code only | first fully green port-only build |
+| 46613798147 | — | tests ✗ | bionic has no ucontext functions → patch 0007 |
+| 46619073148 | 85bba9a | tests: fiber ✗, Android ✗ (9 errors) | first full arm64 SDK compile: robust mutexes, `renameat2`, `iconv`, `SDL_EVENT_FINGER_CANCELED`, upstream's never-compiled Android thread-name code |
+| 46621078575 | 71f9680 | fiber ✗ (`FAIL: the arguments are intact`), Android ✗ (3 errors) | annotate.sh dropped `-Werror` lines that also say `warning:`; the switch did not carry a made context's arguments; a shadowed lock; two unused parameters |
+| 46622575198 | 0612f47 | fiber ✓, Android ✗ (1 error) | `BuildSHMName` unused on Android |
+| 46623917703 | 10bb576 | **all jobs ✓** | — |
+
+Cancelled runs (`46617355436`, `46620096578`) were superseded by the next push; the workflow
+cancels what a newer commit replaces.

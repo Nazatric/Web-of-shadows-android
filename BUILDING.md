@@ -123,7 +123,8 @@ this on `ubuntu-24.04-arm`; the job's log carries the result when no arm64 host 
 |---|---|---|
 | Touch model tests | ubuntu-24.04 | builds and runs `tests/touch_test.cpp` |
 | Fiber switch tests (arm64 Linux) | ubuntu-24.04-arm | the touch model tests, plus `tests/fiber_ucontext_test.cpp` on the arm64 fiber switch of SDK patch 0007 (the patched SDK sources) |
-| Android arm64 APK | ubuntu-24.04 | NDK r30 via sdkmanager; with the game: clang-20 host `rexglue`, codegen, `gradle :app:assembleRelease`; without: compiles the whole SDK and the port sources for arm64 with the NDK toolchain, then the Gradle shell (`WOS_BUILD_TITLE=OFF`: AGP, SDL's Java classes, manifest, resources, the NDK-driven CMake build; its APK has no `libmain.so` and is not packaged) |
+| Host codegen tool (Linux x64) | ubuntu-24.04 | `scripts/ci/build-host-tool.sh`: clang 20 from apt.llvm.org, the SDK's host dependencies, the `rexglue` target, then the tool's `--help` — the recipe the Android job uses for codegen, run on every push so it is known to work before a title build needs it |
+| Android arm64 APK | ubuntu-24.04 | NDK r30 via sdkmanager; with the game: the host `rexglue` (`scripts/ci/build-host-tool.sh`), codegen, `gradle :app:assembleRelease`; without: compiles the whole SDK and the port sources for arm64 with the NDK toolchain, then the Gradle shell (`WOS_BUILD_TITLE=OFF`: AGP, SDL's Java classes, manifest, resources, the NDK-driven CMake build; its APK has no `libmain.so` and is not packaged) |
 | Windows x64 EXE | windows-latest | LLVM 22.1.8, Ninja; with the game: the `windows-x64` preset builds the EXE; without: the `port-code-only` preset compiles the whole SDK and the port sources |
 | Checksums | ubuntu-24.04 | `SHA256SUMS.txt` over every packaged file, also in the job summary |
 | Release | ubuntu-24.04, tags `v*` | zips of `Spiderman-Web-Of-Shadows-Android-ARM64/` and `Spiderman-Web-Of-Shadows-Windows-x64/` + checksums attached to the GitHub release |
