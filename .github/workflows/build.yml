@@ -265,9 +265,11 @@ jobs:
             cat > "$name/README.txt" <<'EOF'
           Spider-Man: Web of Shadows (Xbox 360 version, recompiled) for Android arm64.
 
-          Install the APK and open it: choose the ISO of your own Xbox 360 copy in the file picker,
-          wait while it is extracted into the app's storage (about 8 GiB free are needed; the ISO
-          itself can be deleted afterwards), then press Play. Later launches start the game at once.
+          Install the APK and open it: allow "All files access" when it asks (it makes the folder
+          Internal storage/WOB), choose the ISO of your own Xbox 360 copy in the file picker, wait
+          while it is extracted into WOB/game (about 8 GiB free are needed; the ISO itself can be
+          deleted afterwards), then press Play. Later launches start the game at once. If anything
+          goes wrong, the logs are in WOB/LOGS.
           The disc's executable is checked against the one this build recompiled, so another
           version of the game is refused rather than run against mismatched code.
 

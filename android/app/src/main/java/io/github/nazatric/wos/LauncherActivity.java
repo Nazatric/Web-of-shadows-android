@@ -3,9 +3,10 @@ package io.github.nazatric.wos;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.view.Gravity;
 import android.view.View;
@@ -17,10 +18,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.IOException;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -30,28 +32,34 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * What the app opens on: pick your own ISO once, then play.
+ * What the app opens on: give storage access once, choose your own ISO once, then play.
  *
- * <p>The first launch shows one button. It opens Android's file picker; the chosen Xbox 360 disc
- * image is read where it lies (Downloads, an SD card, a USB drive - nothing is uploaded and the
- * file is not modified), its files are extracted into the app's private storage, and the button
- * becomes Play. Every launch after that starts the game at once. The extracted game is the app's
- * own, so uninstalling removes it and the ISO can be deleted once setup is done.
+ * <p>Everything lives in one folder of shared storage the player can see with a file manager,
+ * Internal storage/WOB ({@link Places}): the game in game/, an extraction in progress in
+ * game-partial/, and every log in LOGS/. Android 11 and later ask for "all files access" for that;
+ * the first screen explains it and opens the settings page.
  *
- * <p>The game's code is compiled into the APK, so the executable on the disc is checked against the
- * one this build was made from when the build recorded it (an asset the CI writes when it has the
- * game): a disc of another version would not match the code that runs it.
+ * <p>The ISO button opens Android's file picker; the chosen Xbox 360 disc image is read where it
+ * lies (Downloads, an SD card, a USB drive - nothing is uploaded and the file is not modified) and
+ * its files are extracted into game-partial/, which is renamed to game/ when complete. Then the
+ * button is Play, and every launch after that starts the game at once.
+ *
+ * <p>The game's code is compiled into the APK, so the executable on the disc is checked against
+ * the one this build was made from when the build recorded it (an asset the CI writes when it has
+ * the game): a disc of another version would not match the code that runs it.
+ *
+ * <p>The game runs in its own process; this activity stays alive behind it, so when the game
+ * crashes or closes, onResume copies the device's log (the crash's signal and backtrace included)
+ * into LOGS/logcat.txt, next to the game's own log and launcher.log.
  */
 public class LauncherActivity extends Activity {
     private static final int REQUEST_ISO = 1;
-    /** The folder the extracted game lives in, inside the app's private storage. */
-    static final String GAME_FOLDER = "game";
-    /** Where an extraction lands first, so an interrupted one never looks like a game. */
-    static final String STAGING_FOLDER = "game-partial";
-    /** The folder players copied the game to before the ISO flow existed. */
-    private static final String LEGACY_FOLDER = "WoS";
+    private static final int REQUEST_STORAGE = 2;
     /** The CI writes the executable's SHA-256 here when it builds with the game. */
     private static final String EXPECTED_HASH_ASSET = "wos-expected-xex.sha256";
+    private static final String PREFS = "launcher";
+    private static final String KEY_GAME_RUNNING = "game_running";
+    private static final String KEY_GAME_STARTED_AT = "game_started_at";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private TextView statusView;
@@ -59,11 +67,24 @@ public class LauncherActivity extends Activity {
     private Button primaryButton;
     private Button secondaryButton;
     private boolean busy;
+    /** LOGS/, once storage access is granted and the folders exist; null before that. */
+    private File logs;
+    private SharedPreferences prefs;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         buildInterface();
+        refresh();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (prefs.getBoolean(KEY_GAME_RUNNING, false)) {
+            onGameReturned();
+        }
         refresh();
     }
 
@@ -71,41 +92,6 @@ public class LauncherActivity extends Activity {
     protected void onDestroy() {
         worker.shutdown();
         super.onDestroy();
-    }
-
-    // --- the folders ---
-
-    private File privateGame() {
-        return new File(getFilesDir(), GAME_FOLDER);
-    }
-
-    private File staging() {
-        return new File(getFilesDir(), STAGING_FOLDER);
-    }
-
-    @SuppressWarnings("deprecation")
-    private File legacyGame() {
-        return new File(Environment.getExternalStorageDirectory(), LEGACY_FOLDER);
-    }
-
-    /** The folder the game runs from, or null until one holds an executable. */
-    private File installedGame() {
-        if (hasExecutable(privateGame())) {
-            return privateGame();
-        }
-        if (hasExecutable(legacyGame())) {
-            return legacyGame();
-        }
-        return null;
-    }
-
-    private static boolean hasExecutable(File folder) {
-        return new File(folder, XboxIsoExtractor.REQUIRED_FILE).isFile();
-    }
-
-    /** Whether this APK carries the game's compiled code (a build made with the game's executable). */
-    private boolean hasTitleCode() {
-        return new File(getApplicationInfo().nativeLibraryDir, "libmain.so").isFile();
     }
 
     // --- the interface ---
@@ -153,49 +139,122 @@ public class LauncherActivity extends Activity {
                                              LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 
-    private void setText(TextView view, String text) {
-        view.setText(text);
-    }
-
     private void setButton(Button button, int label, boolean enabled) {
         button.setText(label);
         button.setEnabled(enabled);
     }
 
-    /** Shows what the player can do now: choose an ISO, or play. */
+    /** Shows what the player can do now: give storage access, choose an ISO, or play. */
     private void refresh() {
-        File game = installedGame();
-        boolean titleCode = hasTitleCode();
-        boolean installed = game != null;
         if (busy) {
             return;
         }
+        if (!Places.hasAccess(this)) {
+            showStorageNeeded();
+            return;
+        }
+        if (logs == null && !openFolders()) {
+            return;
+        }
+        File game = Places.game();
+        boolean installed = Places.hasExecutable(game);
+        boolean titleCode = hasTitleCode();
         progressBar.setVisibility(View.GONE);  // shown while an image is being extracted
         if (installed) {
-            String where = getString(R.string.launcher_ready, game.getAbsolutePath());
+            String ready = getString(R.string.launcher_ready, game.getAbsolutePath(),
+                                     logs.getAbsolutePath());
             if (!titleCode) {
-                where += "\n\n" + getString(R.string.launcher_no_title_code);
+                ready += "\n\n" + getString(R.string.launcher_no_title_code);
             }
-            setText(statusView, where);
+            statusView.setText(ready);
             setButton(primaryButton, R.string.launcher_play, titleCode);
             secondaryButton.setVisibility(View.VISIBLE);
             setButton(secondaryButton, R.string.launcher_choose_again, true);
         } else {
-            String ask = getString(R.string.launcher_choose);
+            String ask = getString(R.string.launcher_choose, game.getAbsolutePath());
             if (!titleCode) {
                 ask += "\n\n" + getString(R.string.launcher_no_title_code);
             }
-            setText(statusView, ask);
+            statusView.setText(ask);
             setButton(primaryButton, R.string.launcher_choose_iso, true);
             secondaryButton.setVisibility(View.GONE);
         }
     }
 
+    private void showStorageNeeded() {
+        progressBar.setVisibility(View.GONE);
+        statusView.setText(getString(R.string.launcher_storage_needed, Places.root().getAbsolutePath()));
+        setButton(primaryButton, R.string.launcher_storage_button, true);
+        secondaryButton.setVisibility(View.GONE);
+    }
+
+    /** Creates WOB and LOGS, then starts this session's launcher.log. False when that failed. */
+    private boolean openFolders() {
+        try {
+            Places.ensureFolders();
+        } catch (IOException | RuntimeException failure) {
+            statusView.setText(getString(R.string.launcher_folder_failed, Places.root().getAbsolutePath(),
+                                          failure.getMessage()));
+            setButton(primaryButton, R.string.launcher_storage_button, true);
+            secondaryButton.setVisibility(View.GONE);
+            return false;
+        }
+        logs = Places.logs();
+        SetupLog.rotate(logs);
+        SetupLog.log(logs, "launcher started: app %s, Android %s (API %d), %s %s", appVersion(),
+                     Build.VERSION.RELEASE, Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL);
+        SetupLog.log(logs, "folders: %s (game %s, logs %s); game code in this build: %s",
+                     Places.root().getAbsolutePath(), Places.game().getAbsolutePath(),
+                     logs.getAbsolutePath(), hasTitleCode());
+        return true;
+    }
+
     private void onPrimary() {
-        if (installedGame() != null && hasTitleCode()) {
-            startActivity(new Intent(this, MainActivity.class));
+        if (!Places.hasAccess(this)) {
+            requestStorageAccess();
+        } else if (Places.hasExecutable(Places.game()) && hasTitleCode()) {
+            startGame();
         } else {
             pickIso();
+        }
+    }
+
+    // --- storage access ---
+
+    private void requestStorageAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            requestPermissions(Places.LEGACY_PERMISSIONS, REQUEST_STORAGE);
+            return;
+        }
+        try {
+            startActivity(Places.accessSettingsIntent(this));
+        } catch (ActivityNotFoundException noAppPage) {
+            try {
+                startActivity(Places.accessSettingsFallbackIntent());
+            } catch (ActivityNotFoundException noPage) {
+                showFailure(getString(R.string.launcher_no_settings_page), noPage);
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_STORAGE) {
+            refresh();
+        }
+    }
+
+    /** Whether this APK carries the game's compiled code (a build made with the game's executable). */
+    private boolean hasTitleCode() {
+        return new File(getApplicationInfo().nativeLibraryDir, "libmain.so").isFile();
+    }
+
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException absent) {
+            return "?";
         }
     }
 
@@ -223,18 +282,19 @@ public class LauncherActivity extends Activity {
         installFrom(data.getData());
     }
 
-    /** Extracts the picked image into private storage, then becomes ready to play. */
+    /** Extracts the picked image into WOB, then becomes ready to play. */
     private void installFrom(Uri iso) {
         if (busy) {
             return;
         }
         busy = true;
+        SetupLog.log(logs, "ISO picked: %s", iso);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setButton(primaryButton, R.string.launcher_working, false);
         setButton(secondaryButton, R.string.launcher_working, false);
         progressBar.setVisibility(View.VISIBLE);
         progressBar.setIndeterminate(true);
-        setText(statusView, getString(R.string.launcher_reading));
+        statusView.setText(getString(R.string.launcher_reading));
 
         worker.execute(() -> {
             try {
@@ -248,6 +308,7 @@ public class LauncherActivity extends Activity {
                     refresh();
                 });
             } catch (IOException | RuntimeException failure) {
+                SetupLog.log(logs, failure, "installation failed: %s", failure.getMessage());
                 runOnUiThread(() -> {
                     busy = false;
                     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -255,7 +316,7 @@ public class LauncherActivity extends Activity {
                     progressBar.setProgress(0);
                     showFailure(failure.getMessage() == null
                                         ? failure.getClass().getSimpleName() : failure.getMessage(),
-                                failure);
+                                null);
                     refresh();
                 });
             }
@@ -263,7 +324,7 @@ public class LauncherActivity extends Activity {
     }
 
     private String extractAndVerify(Uri iso) throws IOException {
-        File staging = staging();
+        File staging = Places.staging();
         deleteRecursively(staging);
         Path stagingPath = staging.toPath();
         // The picker hands over a file descriptor; a channel on it is what reads the image at
@@ -276,15 +337,16 @@ public class LauncherActivity extends Activity {
                  FileChannel channel = input.getChannel()) {
                 XboxIsoExtractor.Inspection inspection = XboxIsoExtractor.inspect(channel);
                 final long total = inspection.totalBytes;  // what the interface shows while copying
-                long free = getFilesDir().getUsableSpace();
+                SetupLog.log(logs, "image read: %d files, %d MiB", inspection.entries.size(),
+                             total / (1024 * 1024));
+                long free = Places.root().getUsableSpace();
                 if (free < total) {
                     throw new IOException(getString(R.string.launcher_no_space, total / (1024 * 1024),
                                                       free / (1024 * 1024)));
                 }
                 runOnUiThread(() -> {
                     progressBar.setIndeterminate(false);
-                    setText(statusView, getString(R.string.launcher_extracting,
-                                                  total / (1024 * 1024)));
+                    statusView.setText(getString(R.string.launcher_extracting, total / (1024 * 1024)));
                 });
                 XboxIsoExtractor.extract(channel, inspection, stagingPath,
                                          (copied, bytes, file) -> {
@@ -294,7 +356,7 @@ public class LauncherActivity extends Activity {
                                              int progress = (int) Math.min(1000, copied * 1000 / bytes);
                                              runOnUiThread(() -> {
                                                  progressBar.setProgress(progress);
-                                                 setText(statusView, getString(
+                                                 statusView.setText(getString(
                                                          R.string.launcher_extracting_file, file,
                                                          copied / (1024 * 1024),
                                                          bytes / (1024 * 1024)));
@@ -302,18 +364,24 @@ public class LauncherActivity extends Activity {
                                          });
             }
         }
+        SetupLog.log(logs, "extracted into %s", staging.getAbsolutePath());
         String expected = expectedExecutableHash();
+        String actual = sha256(stagingPath.resolve(XboxIsoExtractor.REQUIRED_FILE));
         if (expected != null) {
-            runOnUiThread(() -> setText(statusView, getString(R.string.launcher_verifying)));
-            String actual = sha256(stagingPath.resolve(XboxIsoExtractor.REQUIRED_FILE));
+            runOnUiThread(() -> statusView.setText(getString(R.string.launcher_verifying)));
+            SetupLog.log(logs, "executable SHA-256 %s (this build's %s)", actual, expected);
             if (!expected.equalsIgnoreCase(actual)) {
                 deleteRecursively(staging);
                 throw new IOException(getString(R.string.launcher_wrong_version, expected, actual));
             }
+        } else {
+            SetupLog.log(logs, "executable SHA-256 %s (this build recorded none to check against)",
+                         actual);
         }
-        File game = privateGame();
+        File game = Places.game();
         deleteRecursively(game);
         Files.move(stagingPath, game.toPath());
+        SetupLog.log(logs, "installed: %s", game.getAbsolutePath());
         return getString(R.string.launcher_installed, game.getAbsolutePath(),
                          expected == null ? getString(R.string.launcher_unverified)
                                           : getString(R.string.launcher_verified));
@@ -374,9 +442,57 @@ public class LauncherActivity extends Activity {
              });
     }
 
+    // --- the game ---
+
+    private void startGame() {
+        prefs.edit().putBoolean(KEY_GAME_RUNNING, true).putLong(KEY_GAME_STARTED_AT,
+                                                               System.currentTimeMillis()).apply();
+        SetupLog.log(logs, "starting the game (root %s, game %s, libraries %s)",
+                     Places.root().getAbsolutePath(), Places.game().getAbsolutePath(),
+                     getApplicationInfo().nativeLibraryDir);
+        startActivity(new Intent(this, MainActivity.class));
+    }
+
+    /** Back from the game: it exited, cleanly or not. Its log is copied before anything else. */
+    private void onGameReturned() {
+        long started = prefs.getLong(KEY_GAME_STARTED_AT, System.currentTimeMillis());
+        prefs.edit().remove(KEY_GAME_RUNNING).remove(KEY_GAME_STARTED_AT).apply();
+        long seconds = Math.max(0, (System.currentTimeMillis() - started) / 1000);
+        if (logs == null) {
+            return;
+        }
+        SetupLog.log(logs, "the game exited after %d s", seconds);
+        worker.execute(() -> {
+            File snapshot = SetupLog.snapshotLogcat(logs);
+            boolean crashed = snapshot != null && mentionsCrash(snapshot);
+            SetupLog.log(logs, crashed ? "the game's log shows a crash" : "no crash in the game's log");
+            String message = crashed ? getString(R.string.launcher_game_crashed, logs.getAbsolutePath())
+                                     : getString(R.string.launcher_game_closed, logs.getAbsolutePath());
+            runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+        });
+    }
+
+    /** Whether the device's log names a fatal signal or an abort: what a native crash leaves. */
+    private static boolean mentionsCrash(File logcat) {
+        try {
+            // ISO-8859-1 never fails on a byte: a log can hold anything, and it must still be read.
+            for (String line : Files.readAllLines(logcat.toPath(), StandardCharsets.ISO_8859_1)) {
+                if (line.contains("Fatal signal") || line.contains("*** *** ***")
+                        || line.contains("Abort message:")) {
+                    return true;
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Unreadable: treated as no crash found.
+        }
+        return false;
+    }
+
     private void showFailure(String message, Throwable cause) {
         if (cause != null) {
-            android.util.Log.e("WoSLauncher", "setup failed", cause);
+            SetupLog.log(logs, cause, "%s", message);
+        } else {
+            SetupLog.log(logs, "failure: %s", message);
         }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }

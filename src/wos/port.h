@@ -44,6 +44,8 @@ class Port final {
  private:
   void SetTitleDefault(rex::SettingsRegistry& settings, std::string_view name, std::string_view text,
                        bool log_failure);
+  /** The app's folder, and the LOGS folder beside it where the player can read the logs. */
+  void SetAppRoot(rex::SettingsRegistry& settings, const std::filesystem::path& root);
 
   std::unique_ptr<rex::IModule> touch_module_;
   std::unique_ptr<rex::ui::IUIEventListener> touch_listener_;

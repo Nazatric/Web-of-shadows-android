@@ -1,75 +1,59 @@
 package io.github.nazatric.wos;
 
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
-import android.net.Uri;
-import android.os.Build;
-import android.os.Environment;
-import android.provider.Settings;
-
 import org.libsdl.app.SDLActivity;
 
 import java.io.File;
 
 /**
- * The SDL activity: the game itself. The launcher starts it once the game files are in place, so
- * the two things the native side cannot learn by itself are the folders, passed here.
+ * The SDL activity: the game itself, in its own process (the manifest's android:process) so that
+ * the launcher stays alive behind it and can copy the device's log when it dies.
  *
- * <p>The game runs from the folder the launcher extracted the ISO into; the folder players copied
- * the game to before the ISO flow existed (/storage/emulated/0/WoS) still works, and only that one
- * needs the shared storage permission, which this activity asks for until it is granted.
+ * <p>The game runs from WOB/game and keeps its files in WOB (both from {@link Places}); the
+ * launcher has the storage access granted and the folders made before it starts this activity.
+ *
+ * <p>SDL's Java side loads the shared libraries by name, "SDL3" by default. The SDK's build names
+ * every library with its build type's postfix (libSDL3rd.so for RelWithDebInfo, the same "rd" as
+ * the SDK's modules carry), so the name is read from the folder Android put the libraries in.
  */
 public class MainActivity extends SDLActivity {
-    private static final int MAX_PERMISSION_PROMPTS = 3;
-    private static final String LEGACY_FOLDER = "WoS";
-    private int prompts = 0;
+    @Override
+    public void loadLibraries() {
+        File logs = Places.logs();
+        try {
+            super.loadLibraries();
+            SetupLog.log(logs, "native libraries loaded from %s (SDL as %s)",
+                         getApplicationInfo().nativeLibraryDir, sdlLibraryName());
+        } catch (Throwable failure) {
+            // SDL shows its own dialog; the log is for the player to send.
+            SetupLog.log(logs, failure, "loading the native libraries failed: %s", failure.getMessage());
+            SetupLog.snapshotLogcat(logs);
+            throw failure;
+        }
+    }
+
+    /** SDL first (by the name it has in this APK), then the host library with SDL_main. */
+    @Override
+    protected String[] getLibraries() {
+        return new String[] {sdlLibraryName(), "main"};
+    }
+
+    /** The file name Android extracted SDL as, without "lib" and ".so": SDL3, or SDL3rd. */
+    private String sdlLibraryName() {
+        String[] files = new File(getApplicationInfo().nativeLibraryDir).list();
+        if (files != null) {
+            for (String file : files) {
+                if (file.startsWith("libSDL3") && file.endsWith(".so")) {
+                    return file.substring("lib".length(), file.length() - ".so".length());
+                }
+            }
+        }
+        return "SDL3";
+    }
 
     /** Passed to the native main, which writes them at the title layer under the player's config. */
     @Override
     protected String[] getArguments() {
-        return new String[] {"--wos-host-root", getFilesDir().getAbsolutePath(),
-                             "--wos-host-game", gameRoot().getAbsolutePath()};
-    }
-
-    @SuppressWarnings("deprecation")
-    private File gameRoot() {
-        File imported = new File(getFilesDir(), LauncherActivity.GAME_FOLDER);
-        if (new File(imported, XboxIsoExtractor.REQUIRED_FILE).isFile()) {
-            return imported;
-        }
-        return new File(Environment.getExternalStorageDirectory(), LEGACY_FOLDER);
-    }
-
-    private boolean usesLegacyFolder() {
-        return LEGACY_FOLDER.equals(gameRoot().getName());
-    }
-
-    private boolean hasStorageAccess() {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager();
-    }
-
-    private void requestStorageAccess() {
-        Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-        intent.setData(Uri.parse("package:" + getPackageName()));
-        try {
-            startActivity(intent);
-        } catch (ActivityNotFoundException e) {
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-            } catch (ActivityNotFoundException ignored) {
-                // No settings page: the title reports the missing game folder itself.
-            }
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        // Only the shared storage folder needs a permission; the imported game is the app's own.
-        if (usesLegacyFolder() && !hasStorageAccess() && prompts < MAX_PERMISSION_PROMPTS) {
-            ++prompts;
-            requestStorageAccess();
-            return;
-        }
-        super.onResume();
+        return new String[] {"--wos-host-root", Places.root().getAbsolutePath(),
+                             "--wos-host-game", Places.game().getAbsolutePath()};
     }
 }

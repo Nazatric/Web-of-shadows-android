@@ -36,7 +36,7 @@ linked), not what the code is expected to do.
 | Touch model | **TEST VERIFIED** (`tests/touch_test.cpp`) | same |
 | Codegen on `default.xex` | **TEST VERIFIED**: ran in CI on the executable in `game/` (16 s), and its output compiled into `libmain.so` | same, with a Windows-built tool |
 | Packaging | **BUILD VERIFIED**: the release and debug APKs with the recompiled game inside are artefacts of every run (57.6 MB); the launcher checks the player's ISO against the hash of the executable this build recompiled | **BUILD VERIFIED**: the EXE with the SDK's modules, 91 MB |
-| First-run ISO import | the reader is **TEST VERIFIED** on the host JVM and on a real disc: the launcher ran on a device, picked and extracted a real ISO, and found `default.xex` in the game folder | not applicable |
+| First-run ISO import | the reader is **TEST VERIFIED** on the host JVM and on a real disc: the launcher ran on a device, picked and extracted a real ISO, and found `default.xex` in the game folder. The first title-linked APK then failed at SDL's start (`libSDL3.so` not found - the SDK's library is `libSDL3rd.so`); fixed, and the game, its folders and its logs moved to `Internal storage/WOB` | not applicable |
 | Title linked (`default.xex` in `game/`) | **BUILD VERIFIED** (run 46663776776) | **BUILD VERIFIED** (run 46663776776) |
 | Run to gameplay | not yet (no device here: the owner's first run is the test) | not yet (no desktop here) |
 
@@ -44,13 +44,18 @@ Details and task-by-task status: `PORT_PROGRESS.md`. Blockers: `BLOCKERS.md`.
 
 ## What the player does
 
-Install the APK, open it, and choose the ISO of your own Xbox 360 copy in Android's file picker.
-The app reads the disc where it is (nothing is copied or uploaded), extracts the game into its own
-storage - have about 8 GiB free - and the button becomes **Play**. Every launch after that starts
-the game at once, and the ISO can be deleted. The executable on the disc is compared with the one
-the build was made from, so another version of the game is refused instead of running against
-mismatched code. A build made without the game's executable says so: its launcher and extraction
-work, but it holds no game code to play.
+Install the APK and open it. The first screen asks for **All files access** (Android 11+) and then
+creates `Internal storage/WOB/` - one folder you can see with a file manager, holding everything
+the app makes. Choose the ISO of your own Xbox 360 copy in Android's file picker: the app reads
+the disc where it is (nothing is copied or uploaded) and extracts the game into `WOB/game` - have
+about 8 GiB free - and the button becomes **Play**. Every launch after that starts the game at
+once, and the ISO can be deleted. The executable on the disc is compared with the one the build was
+made from, so another version of the game is refused instead of running against mismatched code.
+
+**When something goes wrong, the logs are in `WOB/LOGS/`**: the game's own log, `launcher.log`
+(setup, step by step) and `logcat.txt` (the device's log for the app, with the crash's backtrace
+when it crashed; the game runs in its own process so the launcher can save it afterwards). Zip
+that folder and attach it to a bug report.
 
 The design follows the one port of this kind that already ships, Skate 3 Mobile
 (`references/SKATE3_MOBILE_ISO_FLOW.md`).

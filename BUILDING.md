@@ -97,12 +97,14 @@ set (CI maps `ANDROID_KEYSTORE_BASE64` to the file; see below). When the CI has 
 writes the SHA-256 of the `default.xex` it recompiled into `android/app/src/main/assets/wos-expected-xex.sha256`
 (git-ignored; a hash, never the executable), which the launcher compares the player's disc against.
 
-Install: `adb install -r app-release.apk`, open the app and choose the ISO of your own copy in the
-file picker; it is extracted into the app's storage (about 8 GiB free) and the button becomes Play.
-`gradle :app:assembleDebug` builds the debuggable variant the CI offers beside it. The older way
-still works: copy the dump to `/storage/emulated/0/WoS` (`adb push game/. /sdcard/WoS/`), start the
-app and grant "All files access" - that folder is the only thing that needs it. The config file is
-`<internal storage>/files/wos.toml` of the app.
+Install: `adb install -r app-release.apk`, open the app, grant "All files access" when it asks
+(Android 11+; it makes `Internal storage/WOB/`), and choose the ISO of your own copy in the file
+picker; it is extracted into `WOB/game` (about 8 GiB free) and the button becomes Play. Every run
+signs with a fresh debug key unless the `ANDROID_KEYSTORE_*` secrets are set, so an update from
+another run does not install over the previous APK: uninstall first, and pick the ISO again.
+`gradle :app:assembleDebug` builds the debuggable variant the CI offers beside it. The game's log,
+`launcher.log` and `logcat.txt` are in `WOB/LOGS/`; with a PC, `adb pull /sdcard/WOB/LOGS` gets
+them. The config file is `WOB/wos.toml`.
 
 ### The disc image reader's tests
 

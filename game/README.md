@@ -17,5 +17,5 @@ How the executable reaches a build:
   secrets (BUILDING.md, "Providing the game files to CI"). Only the executable is needed to build:
   the game's data comes from the player's own ISO, extracted on the device.
 
-On Android the player's ISO is extracted into the app's private storage; `/storage/emulated/0/WoS`
-on the device is the older, optional way (BUILDING.md).
+On Android the player's ISO is extracted into `Internal storage/WOB/game` on the device, next to
+`WOB/LOGS/` (BUILDING.md).

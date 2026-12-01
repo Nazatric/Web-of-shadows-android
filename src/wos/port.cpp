@@ -37,6 +37,13 @@ void Port::SetTitleDefault(rex::SettingsRegistry& settings, std::string_view nam
   }
 }
 
+void Port::SetAppRoot(rex::SettingsRegistry& settings, const std::filesystem::path& root) {
+  // The SDK's default log folder is <app.root>/logs; the host's folder names it LOGS, so a player
+  // with a file manager finds the game's log next to the launcher's.
+  SetTitleDefault(settings, "app.root", rex::string::PathToUTF8(root), true);
+  SetTitleDefault(settings, "app.log_root", rex::string::PathToUTF8(root / "LOGS"), true);
+}
+
 rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
   if (auto registered = settings.Register(touch::Settings()); !registered) {
     return registered;
@@ -51,7 +58,7 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
 
   // Paths reach the settings as UTF-8 text, whatever the native encoding is.
   if (!paths_.app_root.empty()) {
-    SetTitleDefault(settings, "app.root", rex::string::PathToUTF8(paths_.app_root), true);
+    SetAppRoot(settings, paths_.app_root);
   }
   if (paths_.game_root) {
     SetTitleDefault(settings, "title.game_root", rex::string::PathToUTF8(*paths_.game_root), true);
@@ -81,7 +88,7 @@ rex::Result<void> Port::Action(const rex::CLIActionHit& hit) {
   // the command line: the layers are ranks, not the order of the writes.
   rex::SettingsRegistry& settings = REX_SETTINGS();
   if (!paths_.app_root.empty()) {
-    SetTitleDefault(settings, "app.root", rex::string::PathToUTF8(paths_.app_root), true);
+    SetAppRoot(settings, paths_.app_root);
   }
   if (paths_.game_root) {
     SetTitleDefault(settings, "title.game_root", rex::string::PathToUTF8(*paths_.game_root), true);
