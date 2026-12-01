@@ -108,7 +108,7 @@ index 51824a1e..8d54ad34 100644
      struct sigaction current{};
      if (sigaction(kReporterSignals[i], nullptr, &current) != 0) {
 diff --git a/src/base/memory_posix.cpp b/src/base/memory_posix.cpp
-index 1d7cd9f2..73437ed1 100644
+index 1d7cd9f2..bff99860 100644
 --- a/src/base/memory_posix.cpp
 +++ b/src/base/memory_posix.cpp
 @@ -30,6 +30,10 @@
@@ -136,6 +136,15 @@ index 1d7cd9f2..73437ed1 100644
  
  #endif
  
+@@ -63,7 +72,7 @@ namespace rex {
+ namespace memory {
+ 
+ /** Builds a shm_open name from a path, hashing long names on macOS (31 character limit). */
+-static std::string BuildSHMName(const std::filesystem::path& path) {
++[[maybe_unused]] static std::string BuildSHMName(const std::filesystem::path& path) {
+   std::string name = path.string();
+   for (char& c : name) {
+     if (c == '/') {
 @@ -334,7 +343,8 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
  }
  

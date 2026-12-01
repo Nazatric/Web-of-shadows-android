@@ -141,7 +141,13 @@ int GetAndroidAPILevel();
         "#endif\n",
     )
 
-    # memory_posix.cpp: the Android branches of these two leave a parameter unused.
+    # memory_posix.cpp: BuildSHMName and these two parameters serve only the shm_open branches,
+    # which Android does not take (it has ashmem / ASharedMemory instead).
+    replace(
+        "src/base/memory_posix.cpp",
+        "static std::string BuildSHMName(const std::filesystem::path& path) {\n",
+        "[[maybe_unused]] static std::string BuildSHMName(const std::filesystem::path& path) {\n",
+    )
     replace(
         "src/base/memory_posix.cpp",
         "                                          PageAccess access, [[maybe_unused]] bool commit) {\n",
