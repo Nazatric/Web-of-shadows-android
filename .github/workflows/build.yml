@@ -181,7 +181,13 @@ jobs:
             *) version="$version.${{ github.run_number }}"; code="${{ github.run_number }}" ;;
           esac
           export WOS_VERSION_NAME="$version" WOS_VERSION_CODE="$code"
-          (cd android && ../scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease)
+          # The launcher compares the disc's executable with the one this build recompiled, so a
+          # player's ISO of another version is refused instead of running against mismatched code.
+          mkdir -p android/app/src/main/assets
+          sha256sum game/default.xex | awk '{print $1}' \
+            > android/app/src/main/assets/wos-expected-xex.sha256
+          (cd android && ../scripts/ci/annotate.sh gradle --no-daemon \
+            :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease)
 
       - name: Build the port sources only
         if: steps.game.outputs.game != 'present'
@@ -209,8 +215,11 @@ jobs:
             *) version="$version.${{ github.run_number }}"; code="${{ github.run_number }}" ;;
           esac
           export WOS_VERSION_NAME="$version" WOS_VERSION_CODE="$code"
-          (cd android && ../scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease)
-          test -f android/app/build/outputs/apk/release/app-release.apk
+          # testDebugUnitTest reads disc images the test builds itself: the ISO extraction a player
+          # relies on, checked on the host JVM. assembleDebug is the APK this run can offer.
+          (cd android && ../scripts/ci/annotate.sh gradle --no-daemon \
+            :app:testDebugUnitTest :app:assembleDebug)
+          test -f android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Package
         shell: bash
@@ -218,27 +227,42 @@ jobs:
           name="$GAME_NAME-Android-ARM64"
           rm -rf "$name" && mkdir -p "$name"
           apk=android/app/build/outputs/apk/release/app-release.apk
+          debug_apk=android/app/build/outputs/apk/debug/app-debug.apk
           if [ "${{ steps.game.outputs.game }}" = present ] && [ -f "$apk" ]; then
             cp "$apk" "$name/$name.apk"
+            [ -f "$debug_apk" ] && cp "$debug_apk" "$name/$name-debug.apk"
             cat > "$name/README.txt" <<'EOF'
           Spider-Man: Web of Shadows (Xbox 360 version, recompiled) for Android arm64.
 
-          Install the APK, copy the Xbox 360 game's files to /storage/emulated/0/WoS (default.xex at
-          the top level) and grant the storage permission on first start. Vulkan 1.1 and Android 8
-          (API 26) or newer are required. The touch controls are drawn over the game; the "..." handle
-          in the top right corner opens their settings and the layout editor. USB and Bluetooth pads
-          work alongside.
+          Install the APK and open it: choose the ISO of your own Xbox 360 copy in the file picker,
+          wait while it is extracted into the app's storage (about 8 GiB free are needed; the ISO
+          itself can be deleted afterwards), then press Play. Later launches start the game at once.
+          The disc's executable is checked against the one this build recompiled, so another
+          version of the game is refused rather than run against mismatched code.
+
+          Vulkan 1.1 and Android 8 (API 26) or newer are required. The touch controls are drawn over
+          the game; the "..." handle in the top right corner opens their settings and the layout
+          editor. USB and Bluetooth pads work alongside.
+
+          $name-debug.apk is the same game in a debuggable build, for bug reports.
           EOF
             echo "Built with the title linked (default.xex recompiled)."
           else
+            # No title code in this build, but the launcher and its ISO extraction are the real
+            # ones: the debug APK is offered so the setup a player goes through can be tried.
+            cp "$debug_apk" "$name/$name-debug.apk"
             cat > "$name/README.txt" <<'EOF'
-          No APK in this run: the title's generated code was absent. The SDK, the port sources and
-          the Android shell (Gradle, SDL's Java classes, manifest and resources, NDK-driven CMake)
-          built for arm64 (the job log shows it), which verifies everything but the title link.
-          Set the WOS_GAME_* secrets to a release asset with the encrypted game dump to build the
-          APK (BUILDING.md).
+          $name-debug.apk is the app without the game's code: this run had no default.xex to
+          recompile, so the SDK, the port sources and the Android shell were built for arm64 (the
+          job log shows it) and no title is linked.
+
+          What works in it: install it, open it, choose the ISO of your own Xbox 360 copy in
+          Android's file picker, and watch it extract the disc into the app's private storage
+          (about 8 GiB free are needed). The launcher then says the build holds no game code, and
+          Play stays disabled. Set the WOS_GAME_* secrets to a release asset with the encrypted game
+          dump to build the APK that plays (BUILDING.md).
           EOF
-            echo "Port code only: no APK (no game files in this run)."
+            echo "Port code only: the debug APK without the title (no game files in this run)."
           fi
           scripts/ci/sha256sums.sh "$name"
 

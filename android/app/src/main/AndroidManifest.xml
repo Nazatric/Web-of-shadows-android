@@ -5,8 +5,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- The title's vibration calls reach a paired pad. -->
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- The game files live in shared storage (/storage/emulated/0/WoS), which the player copies
-         there with a file manager or USB. -->
+    <!-- Only for the folder players copied the game to before the ISO flow existed
+         (/storage/emulated/0/WoS); the ISO flow itself needs no permission. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
@@ -23,16 +23,23 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.WoS">
 
+        <!-- What the app opens on: choose the ISO once, then play. -->
         <activity
-            android:name=".MainActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:name=".LauncherActivity"
             android:exported="true"
-            android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The game itself (SDL): started by the launcher once the game files are in place. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape" />
     </application>
 </manifest>

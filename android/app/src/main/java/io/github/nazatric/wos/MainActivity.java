@@ -12,22 +12,36 @@ import org.libsdl.app.SDLActivity;
 import java.io.File;
 
 /**
- * The SDL activity with the two things the port adds: the folders the native side cannot learn by
- * itself, and the shared-storage permission the game files need.
+ * The SDL activity: the game itself. The launcher starts it once the game files are in place, so
+ * the two things the native side cannot learn by itself are the folders, passed here.
  *
- * SDL starts the native main from onResume once the surface is ready. Until the player grants the
- * storage permission this onResume returns first, so the title does not start without its files.
+ * <p>The game runs from the folder the launcher extracted the ISO into; the folder players copied
+ * the game to before the ISO flow existed (/storage/emulated/0/WoS) still works, and only that one
+ * needs the shared storage permission, which this activity asks for until it is granted.
  */
 public class MainActivity extends SDLActivity {
     private static final int MAX_PERMISSION_PROMPTS = 3;
+    private static final String LEGACY_FOLDER = "WoS";
     private int prompts = 0;
 
     /** Passed to the native main, which writes them at the title layer under the player's config. */
     @Override
     protected String[] getArguments() {
-        String files = getFilesDir().getAbsolutePath();
-        String game = new File(Environment.getExternalStorageDirectory(), "WoS").getAbsolutePath();
-        return new String[] {"--wos-host-root", files, "--wos-host-game", game};
+        return new String[] {"--wos-host-root", getFilesDir().getAbsolutePath(),
+                             "--wos-host-game", gameRoot().getAbsolutePath()};
+    }
+
+    @SuppressWarnings("deprecation")
+    private File gameRoot() {
+        File imported = new File(getFilesDir(), LauncherActivity.GAME_FOLDER);
+        if (new File(imported, XboxIsoExtractor.REQUIRED_FILE).isFile()) {
+            return imported;
+        }
+        return new File(Environment.getExternalStorageDirectory(), LEGACY_FOLDER);
+    }
+
+    private boolean usesLegacyFolder() {
+        return LEGACY_FOLDER.equals(gameRoot().getName());
     }
 
     private boolean hasStorageAccess() {
@@ -50,7 +64,8 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onResume() {
-        if (!hasStorageAccess() && prompts < MAX_PERMISSION_PROMPTS) {
+        // Only the shared storage folder needs a permission; the imported game is the app's own.
+        if (usesLegacyFolder() && !hasStorageAccess() && prompts < MAX_PERMISSION_PROMPTS) {
             ++prompts;
             requestStorageAccess();
             return;

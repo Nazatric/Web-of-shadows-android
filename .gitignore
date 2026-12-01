@@ -47,3 +47,6 @@ wos-game.tar.enc
 .vscode/
 *.swp
 .DS_Store
+
+# Written by the CI when it builds with the game: the launcher compares a disc's executable with it.
+android/app/src/main/assets/wos-expected-xex.sha256

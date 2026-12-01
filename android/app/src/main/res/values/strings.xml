@@ -1,4 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Web of Shadows</string>
+
+    <string name="launcher_title">Spider-Man: Web of Shadows</string>
+    <string name="launcher_choose">Choose the ISO of your own Xbox 360 copy of the game.
+        The app extracts it into its own storage; the file is read where it is and never uploaded or
+        modified. About 8 GiB of free space is needed. After that the game starts on its own.</string>
+    <string name="launcher_choose_iso">CHOOSE THE ISO</string>
+    <string name="launcher_play">PLAY</string>
+    <string name="launcher_choose_again">CHOOSE ANOTHER ISO</string>
+    <string name="launcher_ready">Ready to play.\nGame files: %1$s</string>
+    <string name="launcher_no_title_code">This build was made without the game\'s executable, so it
+        holds no game code: the ISO is extracted, but the title cannot start. A build made with the
+        executable (BUILDING.md) plays.</string>
+    <string name="launcher_working">WORKING\u2026</string>
+    <string name="launcher_reading">Reading the image\u2026</string>
+    <string name="launcher_extracting">Extracting the game (%1$d MiB)\u2026</string>
+    <string name="launcher_extracting_file">%1$s\n%2$d of %3$d MiB</string>
+    <string name="launcher_verifying">Checking the executable against this build\u2026</string>
+    <string name="launcher_installed">Game installed in %1$s (%2$s)</string>
+    <string name="launcher_verified">executable verified</string>
+    <string name="launcher_unverified">this build recorded no executable to check against</string>
+    <string name="launcher_no_picker">Android could not open its file picker.</string>
+    <string name="launcher_cannot_open">That file could not be opened.</string>
+    <string name="launcher_no_space">The game needs %1$d MiB and only %2$d MiB are free.</string>
+    <string name="launcher_wrong_version">This disc does not hold the game this build was made
+        from.\nExpected executable SHA-256 %1$s\nFound %2$s</string>
 </resources>

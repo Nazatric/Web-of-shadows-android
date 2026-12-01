@@ -95,4 +95,7 @@ android {
 
 dependencies {
     implementation 'androidx.core:core:1.13.1'
+    // XboxIsoExtractorTest builds disc images of its own and reads them back; it runs on the host
+    // JVM (gradle :app:testDebugUnitTest), no device needed.
+    testImplementation 'junit:junit:4.13.2'
 }
