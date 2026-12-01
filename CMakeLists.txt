@@ -170,15 +170,33 @@ if (WOS_BUILD_TITLE)
     # the SDL_main.h rename.
     add_library(main SHARED src/main.cpp $<TARGET_OBJECTS:wos_common>)
     set_target_properties(main PROPERTIES OUTPUT_NAME "main")
+    set(WOS_HOST_TARGET main)
   elseif (WIN32)
     add_executable(wos WIN32 src/main.cpp $<TARGET_OBJECTS:wos_common>)
+    set(WOS_HOST_TARGET wos)
   else ()
     add_executable(wos src/main.cpp $<TARGET_OBJECTS:wos_common>)
+    set(WOS_HOST_TARGET wos)
   endif ()
 
+  # The host's entry point names the game too (the window title it hands to TitleApp).
+  target_compile_definitions(${WOS_HOST_TARGET} PRIVATE WOS_GAME_NAME="${WOS_GAME_NAME}"
+                                                  WOS_GAME_TITLE="${WOS_GAME_TITLE}")
   if (ANDROID)
     rexglue_setup_target(main)
     target_link_libraries(main PRIVATE log)
+    # The host never links SDL3 - the provider modules load it at runtime - but SDL_main.h's rename
+    # of main to SDL_main needs SDL's headers, and its generated SDL_config.h lives in SDL's build
+    # tree: both are the SDL3::Headers interface target's include directories, nothing to link.
+    if (TARGET SDL3::Headers)
+      target_include_directories(main SYSTEM PRIVATE
+                                 $<TARGET_PROPERTY:SDL3::Headers,INTERFACE_INCLUDE_DIRECTORIES>)
+    elseif (TARGET SDL3::SDL3-shared)
+      target_include_directories(
+        main SYSTEM PRIVATE $<TARGET_PROPERTY:SDL3::SDL3-shared,INTERFACE_INCLUDE_DIRECTORIES>)
+    else ()
+      target_include_directories(main SYSTEM PRIVATE "${REXSDK_DIR}/thirdparty/sdl3/include")
+    endif ()
   else ()
     rexglue_setup_target(wos)
     set_target_properties(wos PROPERTIES OUTPUT_NAME "${WOS_GAME_NAME}")
