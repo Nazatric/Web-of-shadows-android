@@ -155,13 +155,30 @@ jobs:
           echo "NDK: $ANDROID_HOME/ndk/$NDK_VERSION"
           scripts/ci/annotate.sh cmake --build out/port --target wos_common
 
+      - name: Build the Android shell without the title
+        # The same Gradle build as below, with WOS_BUILD_TITLE=OFF: it exercises the AGP
+        # configuration, SDL's Java classes, the manifest and resources, the NDK-driven CMake
+        # build of the port code and the signing setup. The APK it makes has no libmain.so and is
+        # not packaged; it only proves the shell builds.
+        if: steps.game.outputs.game != 'present'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          case "$GITHUB_REF" in
+            refs/tags/*) code="${{ github.run_number }}" ;;
+            *) version="$version.${{ github.run_number }}"; code="${{ github.run_number }}" ;;
+          esac
+          export WOS_VERSION_NAME="$version" WOS_VERSION_CODE="$code"
+          scripts/ci/annotate.sh gradle --no-daemon :app:assembleRelease
+          test -f android/app/build/outputs/apk/release/app-release.apk
+
       - name: Package
         shell: bash
         run: |
           name="$GAME_NAME-Android-ARM64"
           rm -rf "$name" && mkdir -p "$name"
           apk=android/app/build/outputs/apk/release/app-release.apk
-          if [ -f "$apk" ]; then
+          if [ "${{ steps.game.outputs.game }}" = present ] && [ -f "$apk" ]; then
             cp "$apk" "$name/$name.apk"
             cat > "$name/README.txt" <<'EOF'
           Spider-Man: Web of Shadows (Xbox 360 version, recompiled) for Android arm64.
@@ -175,8 +192,9 @@ jobs:
             echo "Built with the title linked (default.xex recompiled)."
           else
             cat > "$name/README.txt" <<'EOF'
-          No APK in this run: the title's generated code was absent. The SDK and the port sources
-          compiled for arm64 (the job log shows it), which verifies everything but the title link.
+          No APK in this run: the title's generated code was absent. The SDK, the port sources and
+          the Android shell (Gradle, SDL's Java classes, manifest and resources, NDK-driven CMake)
+          built for arm64 (the job log shows it), which verifies everything but the title link.
           Set the WOS_GAME_* secrets to a release asset with the encrypted game dump to build the
           APK (BUILDING.md).
           EOF
