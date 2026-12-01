@@ -35,6 +35,7 @@ struct DrawItem {
   bool pressed = false;
   float knob_dx = 0.0f;  /**< Stick: knob offset from the center, in pixels. */
   float knob_dy = 0.0f;
+  bool floating = false; /**< Stick: x and y are where the finger landed, not the layout position. */
 };
 
 struct DrawList {

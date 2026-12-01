@@ -57,7 +57,8 @@ endmacro ()
 if (WOS_TOUCH_TESTS_ONLY)
   enable_testing()
   add_executable(wos_touch_test tests/touch_test.cpp src/touch/json.cpp src/touch/layout.cpp
-                                     src/touch/state.cpp)
+                                     src/touch/state.cpp src/touch/sprites.cpp
+                                     src/touch/kenney_sprites.cpp)
   target_include_directories(wos_touch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(wos_touch_test PRIVATE cxx_std_23)
   add_test(NAME wos_touch_test COMMAND wos_touch_test)
@@ -129,7 +130,20 @@ add_library(
   src/wos/port.cpp
   src/wos/paths.cpp
   src/startup_selftest.cpp
+  src/touch/sprites.cpp
+  src/touch/kenney_sprites.cpp
+  src/touch/atlas.cpp
 )
+
+# The touch sprites are one PNG (src/touch/kenney_atlas.png, from scripts/touch/make_touch_atlas.py
+# out of third_party/kenney-mobile-controls). It is read here as hex and written into a source
+# file as a byte array, so the atlas is compiled in on every platform with no extra tool: the
+# overlay decodes it with the SDK's stb_image at run time.
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/touch/kenney_atlas.png WOS_ATLAS_HEX HEX)
+string(REGEX REPLACE "(..)" "0x\\1, " WOS_ATLAS_BYTES "${WOS_ATLAS_HEX}")
+string(STRIP "${WOS_ATLAS_BYTES}" WOS_ATLAS_BYTES)
+set(WOS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/wos_generated)
+configure_file(src/touch/kenney_atlas_png.cpp.in ${WOS_GENERATED_DIR}/kenney_atlas_png.cpp @ONLY)
 
 if (WOS_BUILD_TITLE)
   rexglue_setup_host_library(wos_common)
@@ -142,6 +156,15 @@ else ()
   )
   target_link_libraries(wos_common PRIVATE rex::sdk)
 endif ()
+
+target_sources(wos_common PRIVATE ${WOS_GENERATED_DIR}/kenney_atlas_png.cpp)
+# atlas.cpp compiles the SDK's stb_image.h privately (PNG only); third-party code, so not -Werror.
+set_source_files_properties(src/touch/atlas.cpp src/touch/kenney_sprites.cpp
+                            ${WOS_GENERATED_DIR}/kenney_atlas_png.cpp PROPERTIES COMPILE_OPTIONS -w)
+if (NOT EXISTS "${REXSDK_DIR}/thirdparty/stb/stb_image.h")
+  message(FATAL_ERROR "wos: ${REXSDK_DIR}/thirdparty/stb/stb_image.h is missing; the touch overlay decodes its sprite atlas with it")
+endif ()
+target_include_directories(wos_common SYSTEM PRIVATE "${REXSDK_DIR}/thirdparty/stb")
 
 target_compile_definitions(
   wos_common PRIVATE WOS_GAME_NAME="${WOS_GAME_NAME}" WOS_GAME_TITLE="${WOS_GAME_TITLE}"

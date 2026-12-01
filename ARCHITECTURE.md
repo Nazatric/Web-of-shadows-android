@@ -151,7 +151,7 @@ SDL_EVENT_FINGER_*  ──(patch 0003)──▶  rex::ui::TouchEvent(pointer id,
         │   title thread                                                  ▼
         └──────────────────────────▶ hid::InputSystem ──▶ TouchInputDriver::GetDeviceState ──▶ PadState
                                                                  (XamInputGetState → the game)
-overlay (UI thread): ControlState::Snapshot() ──▶ ImGui foreground draw list; editor writes MoveControl/ScaleControl
+overlay (UI thread): ControlState::Snapshot() ──▶ Atlas::Ensure() (stb_image decodes the embedded Kenney atlas PNG → ImTextureData → ImGui::RegisterUserTexture) ──▶ ImDrawList::AddImage(sprite, uv from kenney_sprites.cpp) with the pressed control's `_highlight` twin and the label's glyph on top; plain circles only when the atlas fails to decode (logged once); editor writes MoveControl/ScaleControl
 layout persistence: touch.layout (JSON string setting) ◀── LayoutToJson / LayoutFromJson ──▶ ControlState::SetLayout
 ```
 

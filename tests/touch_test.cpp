@@ -10,6 +10,7 @@
 
 #include "touch/json.h"
 #include "touch/layout.h"
+#include "touch/sprites.h"
 #include "touch/state.h"
 
 namespace {
@@ -55,15 +56,69 @@ void TestLayout() {
   Check(layout.Find("lstick")->IsStick() && layout.Find("rstick")->IsStick(), "two sticks");
   Check(layout.Find("lt")->kind == ControlKind::kLeftTrigger, "left trigger");
 
+  // The Web of Shadows mapping (see the comment above DefaultLayout).
+  Check(layout.Find("x")->button == kX && layout.Find("y")->button == kY && layout.Find("b")->button == kB,
+        "X, Y and B buttons");
+  Check(layout.Find("rt")->kind == ControlKind::kRightTrigger, "RT swings: an analog trigger");
+  Check(layout.Find("lb")->button == kLeftShoulder && layout.Find("rb")->button == kRightShoulder,
+        "shoulders");
+  Check(layout.Find("l3")->button == kLeftThumb && layout.Find("r3")->button == kRightThumb,
+        "stick clicks: suit switch and camera re-center");
+  Check(layout.Find("dpup")->button == kDPadUp && layout.Find("dpdown")->button == kDPadDown &&
+            layout.Find("dpleft")->button == kDPadLeft && layout.Find("dpright")->button == kDPadRight,
+        "D-pad");
+  Check(layout.Find("start")->button == kStart && layout.Find("back")->button == kBack, "system buttons");
+  const Control* camera = layout.Find("rstick");
+  Check(camera->floating && camera->zone.Contains(0.75f, 0.6f) && !camera->zone.Contains(0.25f, 0.6f),
+        "the camera is a floating stick over the right half");
+  for (const Control& c : layout.controls) {
+    for (const Control& d : layout.controls) {
+      Check(&c == &d || c.id != d.id, "control ids are unique");
+    }
+  }
+
+  // Every default control has a sprite in the atlas, sticks their knob and highlight too, and the
+  // labels their glyphs.
+  for (const Control& c : layout.controls) {
+    const sprites::Sprite* shape = sprites::Find(sprites::ShapeFor(c));
+    Check(shape != nullptr, "default control has a sprite");
+    if (c.IsStick()) {
+      Check(sprites::Find(sprites::NubFor(shape->name)) != nullptr, "stick has a knob");
+      Check(sprites::Find(sprites::NubHighlightFor(shape->name)) != nullptr, "knob has a highlight");
+    } else {
+      Check(sprites::Find(sprites::HighlightFor(shape->name)) != nullptr, "shape has a highlight");
+    }
+    if (!c.label.empty() && (c.button & (kDPadUp | kDPadDown | kDPadLeft | kDPadRight)) == 0 &&
+        !c.IsStick()) {
+      Check(sprites::Find(sprites::GlyphFor(c.label)) != nullptr, "label has a glyph");
+    }
+  }
+  Check(sprites::ShapeFor(*layout.Find("dpleft")) == "dpad_element_west", "D-pad left is the west arrow");
+  Check(sprites::GlyphFor("rt") == "icon_arrow_curved" && sprites::GlyphFor("A") == "icon_button_a",
+        "glyphs by label, whatever the case");
+  Check(sprites::GlyphColor("A") == 0x6CCB5F && sprites::GlyphColor("B") == 0xEB5345 &&
+            sprites::GlyphColor("X") == 0x4A8DF0 && sprites::GlyphColor("Y") == 0xF2C33C,
+        "face button glyph colours");
+  Check(sprites::GlyphColor("RT") == 0xFFFFFF && sprites::GlyphFor("nothing") == "", "unknown labels");
+  Check(sprites::Find("no_such_sprite") == nullptr, "unknown sprite");
+  Check(!sprites::All().empty() && sprites::kAtlasWidth > 0 && sprites::kAtlasHeight > 0, "atlas table");
+
   const std::string text = LayoutToJson(layout);
   const auto back = LayoutFromJson(text);
   Check(back.has_value(), "layout json parses");
   Check(back->controls.size() == layout.controls.size(), "layout round trip keeps the controls");
+  Check(text.find("\"label\":\"SUIT\"") != std::string::npos, "labels are written");
+  Check(text.find("\"sprite\":\"button_circle_wide\"") != std::string::npos, "sprites are written");
+  Check(text.find("\"floating\":true") != std::string::npos && text.find("\"zone\"") != std::string::npos,
+        "floating sticks and zones are written");
   for (const Control& c : layout.controls) {
     const Control* other = back->Find(c.id);
     Check(other != nullptr, "control survives the round trip");
     if (other) {
       Check(other->kind == c.kind && other->button == c.button, "kind and button survive");
+      Check(other->label == c.label && other->sprite == c.sprite, "label and sprite survive");
+      Check(other->floating == c.floating && other->zone.x0 == c.zone.x0 && other->zone.x1 == c.zone.x1,
+            "floating and zone survive");
       CheckNear(other->x, c.x, 1e-6, "x survives");
       CheckNear(other->y, c.y, 1e-6, "y survives");
       CheckNear(other->radius, c.radius, 1e-6, "radius survives");
@@ -156,11 +211,59 @@ void TestState() {
 
   // Touch between controls hits nothing; the smaller control on top of a stick wins.
   const Control& r3 = *layout.Find("r3");
-  state.PointerDown(7, 0.5f * w, 0.5f * h);
+  state.PointerDown(7, 0.40f * w, 0.85f * h);
   Check(state.PointerTarget(7).empty(), "empty area hits nothing");
   state.PointerUp(7);
   state.PointerDown(8, r3.x * w, r3.y * h);
   Check(state.PointerTarget(8) == "r3", "small control is hit");
+  state.PointerUp(8);
+
+  // The floating camera: a touch in the right half that is not a button becomes the right stick,
+  // centered under the finger, so the first movement is relative to where the finger landed.
+  const Control& camera = *layout.Find("rstick");
+  const float fx = 0.60f * w;
+  const float fy = 0.50f * h;  // inside the zone, away from the pad's resting place
+  state.PointerDown(10, fx, fy);
+  Check(state.PointerTarget(10) == "rstick", "camera zone takes the finger");
+  s = state.Read();
+  Check(s.thumb_rx == 0 && s.thumb_ry == 0, "camera is centered under the finger");
+  state.PointerMove(10, fx + camera.radius * m, fy);
+  s = state.Read();
+  Check(s.thumb_rx > 30000 && s.buttons == 0, "camera follows the drag");
+  Check(state.PointerTarget(10) == "rstick", "camera keeps its finger");
+  {
+    const DrawList list = state.Snapshot();
+    const DrawItem* item = nullptr;
+    for (const DrawItem& i : list.items) {
+      if (i.control->id == "rstick") {
+        item = &i;
+      }
+    }
+    Check(item != nullptr && item->floating && item->pressed, "snapshot marks the floating stick");
+    CheckNear(item->x, fx, 1e-3f, "snapshot places the pad under the finger");
+    CheckNear(item->y, fy, 1e-3f, "snapshot places the pad under the finger (y)");
+    CheckNear(item->knob_dx, camera.radius * m, 1e-3f, "knob offset in pixels");
+  }
+  // A second finger in the zone does not take the camera over.
+  state.PointerDown(11, 0.70f * w, 0.50f * h);
+  Check(state.PointerTarget(11).empty(), "one finger per stick");
+  state.PointerUp(11);
+  state.PointerUp(10);
+  s = state.Read();
+  Check(s.thumb_rx == 0, "camera returns to center");
+  {
+    const DrawList list = state.Snapshot();
+    for (const DrawItem& i : list.items) {
+      if (i.control->id == "rstick") {
+        CheckNear(i.x, camera.x * w, 1e-3f, "idle camera rests at its layout position");
+        Check(!i.pressed, "idle camera is not pressed");
+      }
+    }
+  }
+  // Outside the zone the same drag is nothing.
+  state.PointerDown(12, 0.45f * w, 0.50f * h);
+  Check(state.PointerTarget(12).empty(), "left half is not the camera");
+  state.PointerUp(12);
 
   // Disabled: nothing registers.
   state.SetEnabled(false);

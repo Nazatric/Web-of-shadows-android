@@ -11,6 +11,7 @@
 #include <rex/ui/ui_event.h>
 #include <rex/ui/ui_system.h>
 
+#include "touch/atlas.h"
 #include "touch/controls.h"
 #include "touch/state.h"
 
@@ -40,6 +41,7 @@ class TouchOverlay final : public rex::ui::DialogBase {
 
   rex::ui::IUISystem* ui_;
   wos::touch::ControlState& controls_ = wos::touch::Controls();
+  wos::touch::Atlas atlas_;  // the Kenney sprite texture, made on the first frame that draws
   std::string applied_layout_;
   bool toolbar_open_ = false;
   std::string selected_;      // control under the editor's size slider

@@ -20,6 +20,14 @@ int StickIndex(const Control& c) {
 
 float Length(float x, float y) { return std::sqrt(x * x + y * y); }
 
+// Clamps value into [lo, hi], or to the zone's centre when the zone is narrower than the pad.
+float ClampedToZone(float value, float lo, float hi, float center) {
+  if (lo > hi) {
+    return center;
+  }
+  return std::clamp(value, lo, hi);
+}
+
 }  // namespace
 
 void ControlState::SetLayout(const Layout& layout) {
@@ -67,6 +75,15 @@ const Control* ControlState::HitTest(float x, float y) const {
       return &*it;
     }
   }
+  // Second pass: the zones of floating sticks. Circles went first, so a button inside a zone wins.
+  for (auto it = layout_.controls.rbegin(); it != layout_.controls.rend(); ++it) {
+    if (!it->visible || !it->floating || !it->IsStick() || it->zone.Empty()) {
+      continue;
+    }
+    if (it->zone.Contains(x / width_, y / height_)) {
+      return &*it;
+    }
+  }
   return nullptr;
 }
 
@@ -104,6 +121,13 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y) {
   a.center_x = hit->x * width_;
   a.center_y = hit->y * height_;
   a.radius = HitRadius(*hit);
+  if (hit->floating && hit->IsStick()) {
+    // The pad appears under the finger, kept a radius inside the zone.
+    a.center_x = ClampedToZone(x, hit->zone.x0 * width_ + a.radius, hit->zone.x1 * width_ - a.radius,
+                               hit->x * width_);
+    a.center_y = ClampedToZone(y, hit->zone.y0 * height_ + a.radius, hit->zone.y1 * height_ - a.radius,
+                               hit->y * height_);
+  }
   active_.emplace(pointer_id, a);
   if (a.stick) {
     stick_by_control_[hit->id] = static_cast<int>(pointer_id);
@@ -233,6 +257,14 @@ DrawList ControlState::Snapshot() const {
       item.knob_dx = v.dx * item.radius;
       item.knob_dy = v.dy * item.radius;
       item.pressed = stick_by_control_.count(c.id) != 0;
+      item.floating = c.floating;
+      if (const auto active = stick_by_control_.find(c.id); active != stick_by_control_.end()) {
+        if (const auto finger = active_.find(static_cast<uint32_t>(active->second));
+            finger != active_.end()) {
+          item.x = finger->second.center_x;
+          item.y = finger->second.center_y;
+        }
+      }
     }
     list.items.push_back(item);
   }

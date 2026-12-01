@@ -84,5 +84,7 @@ cmake -S . -B out/tests -G Ninja -DWOS_BUILD_TESTS=ON -DWOS_TOUCH_TESTS_ONLY=ON 
 
 This repository's own code is provided as-is for the owner's use; the ReXGlue SDK is BSD-3-Clause
 (`third_party/rexglue-sdk/LICENSE`); SDL3 (Zlib), Dear ImGui (MIT) and the SDK's other
-third-party components keep their licenses inside the SDK tree. *Spider-Man: Web of Shadows* is a
+third-party components keep their licenses inside the SDK tree. The on-screen touch controls are
+built from Kenney's **Game Input** pack (https://kenney.nl, CC0 1.0; the 96 sprites used are in
+`third_party/kenney-mobile-controls/` with the license) — thank you, Kenney. *Spider-Man: Web of Shadows* is a
 trademark of its respective owners; this project is unaffiliated and distributes no game content.

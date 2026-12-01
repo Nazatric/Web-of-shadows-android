@@ -39,7 +39,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-HOOK-02 | Unresolved indirect call handler (`src/hooks/unresolved.cpp`) + manifest workflow for missed functions |
 | WOS-SET-01 | Settings: `touch.*` owner; mapping of upstream cvars to SDK settings documented (ARCHITECTURE.md §6) |
 
-## Phase 3 — Touch controls (done; model tested, integration CI-compiled)
+## Phase 3 — Touch controls (done; model tested incl. Kenney sprite look-ups, integration CI-compiled; the sprite overlay is compile-checked only)
 
 | Task | Output |
 |---|---|
@@ -50,6 +50,7 @@ PORT_PROGRESS.md; this file is the plan of record. Task IDs are stable.
 | WOS-TOUCH-05 | Overlay: draws controls, layout editor (drag, size, visibility, reset, save), toolbar handle (`src/touch/overlay.*`) |
 | WOS-TOUCH-06 | Tests: `tests/touch_test.cpp` (ctest; CI job "Touch model tests") |
 | WOS-TOUCH-07 | Gamepad: SDK `rexhid-sdl3` driver alongside (`hid.drivers=touch,sdl3`), `shared_pads` → user 0 |
+| WOS-TOUCH-08 | Kenney "Game Input" sprites (CC0): atlas generator `scripts/touch/make_touch_atlas.py` → `src/touch/kenney_atlas.png` (96 sprites) + `kenney_sprites.cpp` (rects), `sprites.{h,cpp}` shape/knob/highlight/glyph tables, `atlas.{h,cpp}` decode + ImGui texture, `layout`/`state` `sprite`/`floating`/`zone` fields; `tests/touch_test.cpp` checks look-ups |
 
 ## Phase 4 — Android packaging (done; CI builds the port code and offers the debug APK, the title link needs the game)
 

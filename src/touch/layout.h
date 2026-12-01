@@ -41,15 +41,29 @@ enum class ControlKind : uint8_t {
   kCount,
 };
 
+/** A rectangle of the window, as fractions; empty unless x1 > x0 and y1 > y0. */
+struct Zone {
+  float x0 = 0.0f;
+  float y0 = 0.0f;
+  float x1 = 0.0f;
+  float y1 = 0.0f;
+
+  bool Empty() const { return x1 <= x0 || y1 <= y0; }
+  bool Contains(float x, float y) const { return x >= x0 && x < x1 && y >= y0 && y < y1; }
+};
+
 struct Control {
   std::string id;       /**< Stable name, the key the layout JSON uses. */
-  std::string label;    /**< Text drawn on the control. */
+  std::string label;    /**< Text or glyph drawn on the control. */
   ControlKind kind = ControlKind::kButton;
   uint16_t button = 0;  /**< PadButton bits, for kButton. */
   float x = 0.5f;       /**< Center, fraction of the window width. */
   float y = 0.5f;       /**< Center, fraction of the window height. */
   float radius = 0.05f; /**< Fraction of min(width, height). */
   bool visible = true;
+  std::string sprite;   /**< Shape drawn for it, by name in the sprite atlas; empty picks one by kind. */
+  bool floating = false; /**< Sticks: the pad appears where the finger lands inside the zone. */
+  Zone zone;            /**< Where a floating stick accepts touches; empty: the circle of radius. */
 
   bool IsStick() const { return kind == ControlKind::kLeftStick || kind == ControlKind::kRightStick; }
 };
@@ -71,8 +85,8 @@ Layout DefaultLayout();
 std::string LayoutToJson(const Layout& layout);
 
 /**
- * Parses the JSON LayoutToJson writes. Missing controls come from DefaultLayout, unknown ids are
- * dropped, so a layout saved by an older build still loads.
+ * Parses the JSON LayoutToJson writes. Missing controls come from DefaultLayout, ids it does not
+ * know are kept as they are written, so a layout saved by another build still loads.
  *
  * @return The layout, or nullopt when the text is not a JSON object.
  */

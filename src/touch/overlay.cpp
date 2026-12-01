@@ -10,9 +10,11 @@
 #include <rex/settings_registry.h>
 #include <rex/setting.h>
 
+#include "touch/atlas.h"
 #include "touch/controls.h"
 #include "touch/layout.h"
 #include "touch/settings.h"
+#include "touch/sprites.h"
 
 namespace wos::touch {
 
@@ -34,6 +36,87 @@ void DrawLabel(ImDrawList& dl, const char* text, ImVec2 center, float size, ImU3
   ImFont* font = ImGui::GetFont();
   const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
   dl.AddText(font, size, ImVec2(center.x - extent.x * 0.5f, center.y - extent.y * 0.5f), color, text);
+}
+
+ImU32 Rgb(uint32_t rgb, float alpha) {
+  return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF,
+                  static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+}
+
+// One sprite of the atlas, centered at (cx, cy), `height` pixels tall and as wide as its pixels
+// say. The texture coordinates stop half a texel inside the sprite, so linear filtering at the
+// edge never picks up the neighbour in the atlas.
+void DrawSprite(ImDrawList& dl, const Atlas& atlas, const sprites::Sprite& sprite, float cx, float cy,
+                float height, ImU32 color) {
+  const float width = height * static_cast<float>(sprite.w) / static_cast<float>(sprite.h);
+  const float u0 = (static_cast<float>(sprite.x) + 0.5f) / static_cast<float>(sprites::kAtlasWidth);
+  const float v0 = (static_cast<float>(sprite.y) + 0.5f) / static_cast<float>(sprites::kAtlasHeight);
+  const float u1 =
+      (static_cast<float>(sprite.x) + static_cast<float>(sprite.w) - 0.5f) / static_cast<float>(sprites::kAtlasWidth);
+  const float v1 =
+      (static_cast<float>(sprite.y) + static_cast<float>(sprite.h) - 0.5f) / static_cast<float>(sprites::kAtlasHeight);
+  dl.AddImage(atlas.texture(), ImVec2(cx - width * 0.5f, cy - height * 0.5f),
+              ImVec2(cx + width * 0.5f, cy + height * 0.5f), ImVec2(u0, v0), ImVec2(u1, v1), color);
+}
+
+// Draws a control with its Kenney sprites: the shape, the gold highlight twin while pressed, and
+// the glyph its label has (the plain label text when it has none). False when the atlas has no
+// shape for the control, so the caller falls back to the plain circle.
+bool DrawSpriteControl(ImDrawList& dl, const Atlas& atlas, const DrawItem& item, const Control& c,
+                       float alpha, bool labels, float font_size) {
+  const ImU32 white = Rgb(0xFFFFFF, alpha);
+  const ImU32 glyph_tint = Rgb(sprites::GlyphColor(c.label), alpha);
+  // A floating stick idles as a hint of where the camera can be dragged; lit while a finger is on it.
+  const float visibility = item.floating && !item.pressed ? alpha * 0.45f : alpha;
+  const ImU32 shape_tint = Rgb(0xFFFFFF, visibility);
+  const ImVec2 center(item.x, item.y);
+  if (c.IsStick()) {
+    const sprites::Sprite* pad = atlas.Find(sprites::ShapeFor(c));
+    if (pad == nullptr) {
+      return false;
+    }
+    const float pad_size = item.radius * 2.0f;
+    DrawSprite(dl, atlas, *pad, item.x, item.y, pad_size, shape_tint);
+    const sprites::Sprite* nub = atlas.Find(sprites::NubFor(pad->name));
+    if (nub != nullptr) {
+      // Kenney draws the knob at half the pad; the sprite sizes say so too.
+      const float nub_size = pad_size * static_cast<float>(nub->h) / static_cast<float>(pad->h);
+      const float nx = item.x + item.knob_dx;
+      const float ny = item.y + item.knob_dy;
+      DrawSprite(dl, atlas, *nub, nx, ny, nub_size, shape_tint);
+      if (item.pressed) {
+        if (const sprites::Sprite* glow = atlas.Find(sprites::NubHighlightFor(pad->name))) {
+          DrawSprite(dl, atlas, *glow, nx, ny, nub_size, shape_tint);
+        }
+      }
+    }
+    return true;
+  }
+  const sprites::Sprite* shape = atlas.Find(sprites::ShapeFor(c));
+  if (shape == nullptr) {
+    return false;
+  }
+  float height = item.radius * 2.0f;
+  if (shape->w > shape->h) {
+    height *= 0.75f;  // a pill: 1.5 radii tall, so the hit circle reaches most of it
+  } else if (c.kind == ControlKind::kButton && (c.button & (kDPadUp | kDPadDown | kDPadLeft | kDPadRight))) {
+    height *= 1.25f;  // D-pad elements: the arrow sits inside its tile
+  }
+  DrawSprite(dl, atlas, *shape, item.x, item.y, height, shape_tint);
+  if (item.pressed) {
+    if (const sprites::Sprite* glow = atlas.Find(sprites::HighlightFor(shape->name))) {
+      DrawSprite(dl, atlas, *glow, item.x, item.y, height, white);
+    }
+  }
+  if (!labels) {
+    return true;
+  }
+  if (const sprites::Sprite* glyph = atlas.Find(sprites::GlyphFor(c.label))) {
+    DrawSprite(dl, atlas, *glyph, item.x, item.y, height * 0.56f, glyph_tint);
+  } else {
+    DrawLabel(dl, c.label.c_str(), center, font_size, white);
+  }
+  return true;
 }
 
 constexpr ImGuiWindowFlags kTransparentWindow =
@@ -119,10 +202,15 @@ void TouchOverlay::DrawControls(ImGuiIO& io, const DrawList& list) {
   const float alpha = std::clamp(list.opacity, 0.05f, 1.0f);
   const float rim = std::max(2.0f, 3.0f * io.DisplayFramebufferScale.x);
   const float font_size = ImGui::GetFontSize() * 1.15f;
+  // The Kenney sprites; a control the atlas has no shape for keeps the plain circle below.
+  const bool sprites = atlas_.Ensure();
   for (const DrawItem& item : list.items) {
     const ImVec2 center(item.x, item.y);
     const ImU32 fill = item.pressed ? kPressedColor : kControlColor;
     const Control& c = *item.control;
+    if (sprites && DrawSpriteControl(dl, atlas_, item, c, alpha, list.labels, font_size)) {
+      continue;
+    }
     if (c.IsStick()) {
       dl.AddCircleFilled(center, item.radius, WithAlpha(kControlColor, alpha * 0.18f));
       dl.AddCircle(center, item.radius, WithAlpha(kStickColor, alpha * 0.9f), 0, rim);
@@ -144,10 +232,12 @@ void TouchOverlay::DrawControls(ImGuiIO& io, const DrawList& list) {
 }
 
 void TouchOverlay::DrawHandle(ImGuiIO& io, const DrawList& list) {
-  // A small gear in the top right corner opens and closes the toolbar. It is its own tiny window,
-  // so the rest of the screen never becomes ImGui's mouse target.
+  // A small "..." in the top left corner opens and closes the toolbar (the top right holds the
+  // START/BACK buttons of the default layout). It is its own tiny window, so the rest of the
+  // screen never becomes ImGui's mouse target.
+  static_cast<void>(io);
   const float size = std::max(36.0f, ImGui::GetFontSize() * 2.2f);
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - size * 1.4f, size * 0.4f), ImGuiCond_Always);
+  ImGui::SetNextWindowPos(ImVec2(size * 0.4f, size * 0.4f), ImGuiCond_Always);
   ImGui::SetNextWindowSize(ImVec2(size, size), ImGuiCond_Always);
   static_cast<void>(list);
   if (ImGui::Begin("##touch-handle", nullptr, kTransparentWindow)) {
