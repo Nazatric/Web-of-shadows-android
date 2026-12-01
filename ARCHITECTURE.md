@@ -170,6 +170,7 @@ pixels, and the overlay scales the snapshot to ImGui's logical `DisplaySize`.
 | 0005 | Android module dlopen | `DynamicLibrary::LoadNamed` falls back to the bare soname when no file is found next to the executable |
 | 0006 | cross-compile host tool | `rexglue_project` uses `REXGLUE_HOST_TOOL` when `CMAKE_CROSSCOMPILING` (a warning, not an error, when unset: a project without codegen output never runs it); `src/rexglue` (the tool) is `EXCLUDE_FROM_ALL` in a cross build |
 | 0007 | arm64 fibers | `src/base/fiber_ucontext_aarch64.{h,cpp,S}`: `GetContext`/`SetContext`/`SwapContext`/`MakeContext` on the kernel `ucontext_t` for bionic, `enable_language(ASM)` on Android, `rexbase` builds them, `fiber_posix.cpp` maps the POSIX names onto them under `REX_PLATFORM_ANDROID` |
+| 0008 | Android plain blocks | `rex::memory::AllocBlock` → `BackendAlloc` + block counter, `DeleteBlock` → counter + `free(ptr)` (no header in front of the user block, so the recompiled code and the host cannot disagree about a block's origin), `HostSize` → `malloc_usable_size`; see B-05 |
 
 Each patch is generated from `scripts/sdk_patches/edit_sdk.py` (anchor-checked edits) by
 `scripts/sdk_patches/regenerate.sh` against the pinned commit in

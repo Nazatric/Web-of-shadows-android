@@ -128,6 +128,7 @@ add_library(
   src/touch/settings.cpp
   src/wos/port.cpp
   src/wos/paths.cpp
+  src/startup_selftest.cpp
 )
 
 if (WOS_BUILD_TITLE)
@@ -166,8 +167,8 @@ endif ()
 
 if (WOS_BUILD_TITLE)
   if (ANDROID)
-    # SDL's Java activity loads libmain.so and calls SDL_main, which REX_TITLE_APP_MAIN defines below
-    # the SDL_main.h rename.
+    # SDL's Java activity loads libmain.so and calls SDL_main, which main.cpp defines itself on
+    # Android so that the startup self-test runs before the arguments are parsed.
     add_library(main SHARED src/main.cpp $<TARGET_OBJECTS:wos_common>)
     set_target_properties(main PROPERTIES OUTPUT_NAME "main")
     set(WOS_HOST_TARGET main)
@@ -184,7 +185,7 @@ if (WOS_BUILD_TITLE)
                                                   WOS_GAME_TITLE="${WOS_GAME_TITLE}")
   if (ANDROID)
     rexglue_setup_target(main)
-    target_link_libraries(main PRIVATE log)
+    target_link_libraries(main PRIVATE log dl)
     # The host never links SDL3 - the provider modules load it at runtime - but SDL_main.h's rename
     # of main to SDL_main needs SDL's headers, and its generated SDL_config.h lives in SDL's build
     # tree: both are the SDL3::Headers interface target's include directories, nothing to link.

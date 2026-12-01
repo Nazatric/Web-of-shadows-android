@@ -753,5 +753,78 @@ rex_fiber_start_context:
     )
 
 
+def patch_android_plain_blocks():
+    # Android: the host allocator hands out plain malloc blocks.
+    #
+    # Every rex library carries a private copy of the allocator's new/delete forwarders (the link audit wants them
+    # hidden), so each one prepends the 16-byte Header to the blocks it hands out and strips it on release. The
+    # other DSOs of an Android process do not: libc++_shared.so, whose out-of-line std::string members run for
+    # every extern-template string operation, allocate through its own operator new, which is plain malloc. A block
+    # made by one side and released by the other reads a foreign header and frees ptr - <garbage>. Nothing reads
+    # the header back except DeleteBlock (and HostSize, which has no callers), so on Android both sides are made
+    # the same: no Header, AllocBlock is malloc (or posix_memalign above 16 bytes), DeleteBlock is free(ptr).
+    replace(
+        "src/base/host_alloc.cpp",
+        "#ifdef NDEBUG\nconstexpr bool kChecks = false;\n#else\nconstexpr bool kChecks = true;\n#endif\n",
+        "#ifdef NDEBUG\nconstexpr bool kChecks = false;\n#else\nconstexpr bool kChecks = true;\n#endif\n"
+        "\n"
+        "// Android: blocks are plain malloc blocks, with no Header in front of the user pointer. See the\n"
+        "// comment on AllocBlock.\n"
+        "#if REX_PLATFORM_ANDROID\nconstexpr bool kPlainBlocks = true;\n#else\nconstexpr bool kPlainBlocks = false;\n#endif\n",
+    )
+    replace(
+        "src/base/host_alloc.cpp",
+        "  const size_t offset = effective;\n  void* base = BackendAlloc(offset + size, effective);\n",
+        "  if constexpr (kPlainBlocks) {\n"
+        "    // Every DSO in an Android process that hands out memory does so as a plain malloc block. The rex\n"
+        "    // libraries are not the only ones touching std::string storage: libc++_shared.so's extern-template\n"
+        "    // members allocate through its own operator new, so a Header here would be read as a foreign\n"
+        "    // header there (or theirs here) and the freed address would be derived from garbage. Blocks are\n"
+        "    // therefore plain, and DeleteBlock is free(ptr). The allocation is still counted; the free is\n"
+        "    // counted with the size a sized deallocation reports, 0 otherwise.\n"
+        "    void* user = BackendAlloc(size, effective);\n"
+        "    if (!user) {\n"
+        "      return nullptr;\n"
+        "    }\n"
+        "    CountAlloc(t_thread.tag, size);\n"
+        "    return user;\n"
+        "  }\n"
+        "  const size_t offset = effective;\n  void* base = BackendAlloc(offset + size, effective);\n",
+    )
+    replace(
+        "src/base/host_alloc.cpp",
+        "  Header* header = HeaderOf(ptr);\n  if constexpr (kChecks) {\n",
+        "  if constexpr (kPlainBlocks) {\n"
+        "    // Nothing precedes ptr: no header to read, no validation to do, no address to derive.\n"
+        "    CountFree(t_thread.tag, size);\n"
+        "    std::free(ptr);\n"
+        "    return;\n"
+        "  }\n"
+        "  Header* header = HeaderOf(ptr);\n  if constexpr (kChecks) {\n",
+    )
+    replace(
+        "src/base/host_alloc.cpp",
+        "size_t HostSize(const void* ptr) noexcept {\n"
+        "  const Header* header = reinterpret_cast<const Header*>(static_cast<const u8*>(ptr) - kHeaderSize);\n"
+        "  return static_cast<size_t>(header->packed & kSizeMask);\n"
+        "}\n",
+        "size_t HostSize(const void* ptr) noexcept {\n"
+        "#if REX_PLATFORM_ANDROID\n"
+        "  // Plain blocks keep no record of the requested size; report what malloc will.\n"
+        "  return ptr ? malloc_usable_size(const_cast<void*>(ptr)) : 0;\n"
+        "#else\n"
+        "  const Header* header = reinterpret_cast<const Header*>(static_cast<const u8*>(ptr) - kHeaderSize);\n"
+        "  return static_cast<size_t>(header->packed & kSizeMask);\n"
+        "#endif\n"
+        "}\n",
+    )
+    replace(
+        "src/base/host_alloc.cpp",
+        "#if REX_PLATFORM_WIN32\n#include <malloc.h>\n#endif\n",
+        "#if REX_PLATFORM_WIN32\n#include <malloc.h>\n#endif\n"
+        "#if REX_PLATFORM_ANDROID\n#include <malloc.h>  // malloc_usable_size\n#endif\n",
+    )
+
+
 if __name__ == "__main__":
     globals()[sys.argv[1]]()

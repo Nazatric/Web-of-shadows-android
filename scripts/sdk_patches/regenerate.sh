@@ -29,6 +29,7 @@ patches=(
   "0005-android-module-dlopen|patch_android_module_dlopen"
   "0006-cross-compile-host-tool|patch_cross_compile_host_tool"
   "0007-android-aarch64-fibers|patch_android_aarch64_fibers"
+  "0008-android-plain-blocks|patch_android_plain_blocks"
 )
 
 rm -f "$OUT"/[0-9][0-9][0-9][0-9]-*.patch
