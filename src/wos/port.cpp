@@ -1,0 +1,129 @@
+#include "wos/port.h"
+
+#include <filesystem>
+#include <string>
+
+#include <rex/logging/log_category.h>
+#include <rex/setting.h>
+
+#include "hooks/hooks.h"
+#include "touch/controls.h"
+#include "touch/listener.h"
+#include "touch/module.h"
+#include "touch/overlay.h"
+#include "touch/settings.h"
+
+namespace wos {
+
+namespace {
+
+const rex::CLIAction kActions[] = {
+    {kActionHostRoot, "Folder for the app's files (Android: the internal storage folder)"},
+    {kActionHostGame, "Folder with the game files (Android: the shared storage folder)"},
+};
+
+}  // namespace
+
+Port::Port() = default;
+
+Port::~Port() = default;
+
+void Port::SetTitleDefault(rex::SettingsRegistry& settings, std::string_view name,
+                           std::string_view text, bool log_failure) {
+  if (auto set = settings.SetText(rex::SettingLayer::kTitle, name, text); !set && log_failure) {
+    REXLOG_WARN("wos: could not default {}: {}", name, set.error().message);
+  }
+}
+
+rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
+  if (auto registered = settings.Register(touch::Settings()); !registered) {
+    return registered;
+  }
+
+  // The touch pad first in hid.drivers, then the SDK's SDL3 driver for USB and Bluetooth pads.
+  // The input system serves a driver a connected code module registers before it looks for a
+  // plugin of the same name, so "touch" never reaches a plugin lookup.
+  SetTitleDefault(settings, "hid.drivers", "touch,sdl3", true);
+  // Every pad, the touch pad included, feeds user 0: the game has one player.
+  SetTitleDefault(settings, "hid.shared_pads", "true", false);
+
+  if (!paths_.app_root.empty()) {
+    SetTitleDefault(settings, "app.root", paths_.app_root.string(), true);
+  }
+  if (paths_.game_root) {
+    SetTitleDefault(settings, "title.game_root", paths_.game_root->string(), true);
+  } else if (auto game = DesktopGameFolder()) {
+    SetTitleDefault(settings, "title.game_root", game->string(), false);
+  }
+
+  REXLOG_INFO("wos: configured (game root '{}', app root '{}')",
+              paths_.game_root ? paths_.game_root->string() : std::string{"<sdk default>"},
+              paths_.app_root.empty() ? std::string{"<sdk default>"} : paths_.app_root.string());
+  return rex::Ok();
+}
+
+std::span<const rex::CLIAction> Port::Actions() const { return kActions; }
+
+rex::Result<void> Port::Action(const rex::CLIActionHit& hit) {
+  if (hit.action.name == kActionHostRoot) {
+    paths_.app_root = hit.option.value ? std::filesystem::u8path(*hit.option.value)
+                                       : std::filesystem::path{};
+  } else if (hit.action.name == kActionHostGame) {
+    paths_.game_root = hit.option.value ? std::optional<std::filesystem::path>(
+                                             std::filesystem::u8path(*hit.option.value))
+                                       : std::nullopt;
+  } else {
+    return rex::Err<void>(rex::ErrorCategory::kConfig,
+                          std::string{"unknown action --"} + std::string(hit.action.name));
+  }
+  // Written after the title layer of OnConfigure, still below the config file, the environment and
+  // the command line: the layers are ranks, not the order of the writes.
+  rex::SettingsRegistry& settings = REX_SETTINGS();
+  if (!paths_.app_root.empty()) {
+    SetTitleDefault(settings, "app.root", paths_.app_root.string(), true);
+  }
+  if (paths_.game_root) {
+    SetTitleDefault(settings, "title.game_root", paths_.game_root->string(), true);
+  }
+  return rex::Ok();
+}
+
+void Port::RegisterModules(std::vector<rex::IModule*>& modules) {
+  touch_module_ = touch::MakeTouchInputModule();
+  modules.push_back(touch_module_.get());
+}
+
+rex::Result<void> Port::Init(rex::ui::IUISystem& ui) {
+  const rex::OverlayConfig overlays[] = {
+      {touch::kOverlayName, rex::KeyChord{}, &touch::TouchOverlay::Create},
+  };
+  if (auto added = ui.AddOverlays(overlays); !added) {
+    return added;
+  }
+  touch_listener_ = std::make_unique<touch::TouchListener>();
+  listener_guard_ = std::make_unique<rex::ScopeGuard>(ui.AddEventListener(*touch_listener_));
+  ui.ShowOverlay(touch::kOverlayName, touch::Settings().enabled.Get());
+
+  const rex::VideoMode mode = ui.GetVideoMode();
+  REXLOG_INFO("wos: window {}x{}, touch controls {}", mode.width, mode.height,
+              touch::Settings().enabled.Get() ? "on" : "off");
+  return rex::Ok();
+}
+
+rex::Result<void> Port::TitleLaunch(rex::kernel::TitleRuntime& title) {
+  hooks::Install(title);
+  title_loaded_ = true;
+  return rex::Ok();
+}
+
+void Port::Shutdown() {
+  if (title_loaded_) {
+    hooks::Remove();
+    title_loaded_ = false;
+  }
+  listener_guard_.reset();
+  touch_listener_.reset();
+  touch_module_.reset();
+}
+
+}  // namespace wos

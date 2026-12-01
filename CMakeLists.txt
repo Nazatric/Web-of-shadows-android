@@ -1,0 +1,168 @@
+# Spider-Man: Web of Shadows — ReXGlue project
+#
+# Static recompilation of the Xbox 360 executable (game/default.xex) with the ReXGlue SDK, with
+# host code for Windows x64, Linux x64/arm64 and Android arm64. See ARCHITECTURE.md and BUILDING.md.
+#
+# Configure with the SDK in tree:
+#   cmake -S . -B out -DREXSDK_DIR=third_party/rexglue-sdk -G Ninja
+# or against an installed SDK package:
+#   cmake -S . -B out -DCMAKE_PREFIX_PATH=<sdk prefix> -G Ninja
+
+cmake_minimum_required(VERSION 3.25)
+
+project(wos LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# ---------------------------------------------------------------------------
+# Options
+# ---------------------------------------------------------------------------
+option(WOS_BUILD_TITLE
+       "Link the recompiled title. Needs generated/wos from a rexglue codegen run on game/default.xex"
+       ON)
+option(WOS_TOUCH_ON_DESKTOP "Offer the touch controls on desktop builds too" OFF)
+option(WOS_BUILD_TESTS "Build the touch model tests (tests/, standard library only)" OFF)
+option(WOS_TOUCH_TESTS_ONLY "WOS_BUILD_TESTS without the SDK: the touch model is standard C++" OFF)
+
+# ---------------------------------------------------------------------------
+# The touch model alone, for a quick test run without the SDK.
+# ---------------------------------------------------------------------------
+if (WOS_TOUCH_TESTS_ONLY)
+  enable_testing()
+  add_executable(wos_touch_test tests/touch_test.cpp src/touch/json.cpp src/touch/layout.cpp
+                                     src/touch/state.cpp)
+  target_include_directories(wos_touch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_features(wos_touch_test PRIVATE cxx_std_23)
+  add_test(NAME wos_touch_test COMMAND wos_touch_test)
+  return()
+endif ()
+
+set(REXGLUE_HOST_TOOL
+    ""
+    CACHE FILEPATH "A cross build: a host rexglue executable for the codegen step")
+set(WOS_GAME_NAME "Spiderman-Web-Of-Shadows" CACHE STRING "Artifact and window name")
+set(WOS_VERSION "" CACHE STRING "Version string, empty derives it from git describe")
+
+# The SDK's own knobs. Tests and the profiler are not shipped.
+set(REXGLUE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(REXGLUE_BUILD_PPC_TESTS OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_SANITIZERS OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_TSAN OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "" FORCE)
+
+# ---------------------------------------------------------------------------
+# The SDK
+# ---------------------------------------------------------------------------
+if (REXSDK_DIR)
+  if (NOT EXISTS "${REXSDK_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "REXSDK_DIR=${REXSDK_DIR} has no CMakeLists.txt. Run: git submodule update --init third_party/rexglue-sdk")
+  endif ()
+  add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+else ()
+  find_package(rexglue 0.12 REQUIRED CONFIG)
+endif ()
+
+rexglue_project(wos OUTPUT_DIR generated/wos)
+
+if (WOS_BUILD_TITLE AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/wos/wos_init.h")
+  message(STATUS "wos: generated/wos/wos_init.h is absent (no codegen run yet); building the port code only")
+  set(WOS_BUILD_TITLE OFF)
+endif ()
+
+string(TOUPPER "${WOS_GAME_NAME}" WOS_GAME_NAME_UPPER)
+string(REGEX REPLACE "[^A-Z0-9]" "_" WOS_GAME_NAME_IDENT "${WOS_GAME_NAME_UPPER}")
+string(REPLACE "_" " " WOS_GAME_TITLE "${WOS_GAME_NAME_IDENT}")
+
+# ---------------------------------------------------------------------------
+# Port sources, compiled into the host. OBJECT and never STATIC: the linker takes an object out of
+# an archive only for a symbol still undefined, and the hash table hook replaces a weak generated
+# symbol (see the SDK's hooks documentation).
+# ---------------------------------------------------------------------------
+add_library(
+  wos_common OBJECT
+  src/hooks/hash_table.cpp
+  src/hooks/unresolved.cpp
+  src/touch/json.cpp
+  src/touch/layout.cpp
+  src/touch/state.cpp
+  src/touch/driver.cpp
+  src/touch/module.cpp
+  src/touch/listener.cpp
+  src/touch/overlay.cpp
+  src/touch/settings.cpp
+  src/wos/app.cpp
+  src/wos/paths.cpp
+)
+
+if (WOS_BUILD_TITLE)
+  rexglue_setup_host_library(wos_common)
+else ()
+  # No codegen output: compile and link the port code against the SDK without the codegen step.
+  rexglue_apply_target_settings(wos_common)
+  target_include_directories(
+    wos_common PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src
+                        ${REXGLUE_ENTRYPOINT_INCLUDE_DIR}
+  )
+  target_link_libraries(wos_common PRIVATE rex::sdk)
+endif ()
+
+target_compile_definitions(
+  wos_common PRIVATE WOS_GAME_NAME="${WOS_GAME_NAME}" WOS_GAME_TITLE="${WOS_GAME_TITLE}"
+                     WOS_TOUCH_DEFAULT_ENABLED=$<BOOL:${ANDROID}>
+)
+if (WOS_TOUCH_ON_DESKTOP)
+  target_compile_definitions(wos_common PRIVATE WOS_TOUCH_DEFAULT_ENABLED=1)
+endif()
+if (REXSDK_DIR)
+  # ImGui ships inside rexbase; its headers are a private include of the SDK's UI module.
+  target_include_directories(wos_common SYSTEM PRIVATE "${REXSDK_DIR}/thirdparty")
+endif ()
+
+# ---------------------------------------------------------------------------
+# The host
+# ---------------------------------------------------------------------------
+# Android's Gradle plugin names the output folders itself; it packages what lands there. Desktop
+# builds put the host and the staged runtime next to each other under bin/.
+if (NOT ANDROID)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif ()
+
+if (WOS_BUILD_TITLE)
+  if (ANDROID)
+    # SDL's Java activity loads libmain.so and calls SDL_main, which REX_TITLE_APP_MAIN defines below
+    # the SDL_main.h rename.
+    add_library(main SHARED src/main.cpp $<TARGET_OBJECTS:wos_common>)
+    set_target_properties(main PROPERTIES OUTPUT_NAME "main")
+  elseif (WIN32)
+    add_executable(wos WIN32 src/main.cpp $<TARGET_OBJECTS:wos_common>)
+  else ()
+    add_executable(wos src/main.cpp $<TARGET_OBJECTS:wos_common>)
+  endif ()
+
+  if (ANDROID)
+    rexglue_setup_target(main)
+    target_link_libraries(main PRIVATE log)
+  else ()
+    rexglue_setup_target(wos)
+    set_target_properties(wos PROPERTIES OUTPUT_NAME "${WOS_GAME_NAME}")
+  endif ()
+else ()
+  add_custom_target(wos_port_code DEPENDS wos_common)
+  message(STATUS "wos: building the port code only (WOS_BUILD_TITLE=${WOS_BUILD_TITLE}); run the "
+                 "codegen step to link the title, see BUILDING.md")
+endif ()
+
+# ---------------------------------------------------------------------------
+# Tests: the touch model with the standard library only, so they run on any host.
+# ---------------------------------------------------------------------------
+if (WOS_BUILD_TESTS)
+  enable_testing()
+  add_executable(wos_touch_test tests/touch_test.cpp src/touch/json.cpp src/touch/layout.cpp
+                                     src/touch/state.cpp)
+  target_include_directories(wos_touch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_features(wos_touch_test PRIVATE cxx_std_23)
+  add_test(NAME wos_touch_test COMMAND wos_touch_test)
+endif ()
