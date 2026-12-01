@@ -17,16 +17,29 @@ if [ ! -f "$sdk_dir/CMakeLists.txt" ]; then
   exit 1
 fi
 
+# A runner sometimes loses one package to a connection failure (seen: security.ubuntu.com, run
+# 46668955326); apt has no retry of its own, so a failing install is tried again, refreshed.
+apt_install() {
+  for attempt in 1 2 3; do
+    if sudo apt-get install -y "$@"; then
+      return 0
+    fi
+    echo "apt-get install failed (attempt $attempt of 3); refreshing the package lists and retrying"
+    sudo apt-get update
+  done
+  return 1
+}
+
 if ! command -v clang-20 >/dev/null 2>&1; then
   echo "::group::Installing clang 20 and the SDK's host dependencies"
   sudo apt-get update
-  sudo apt-get install -y wget gnupg lsb-release ninja-build libgtk-3-dev libx11-dev \
+  apt_install wget gnupg lsb-release ninja-build libgtk-3-dev libx11-dev \
     libxcb1-dev libx11-xcb-dev libxss-dev libwayland-dev libxkbcommon-dev libdecor-0-dev \
     libasound2-dev libpulse-dev libpipewire-0.3-dev libusb-1.0-0-dev
   wget -q https://apt.llvm.org/llvm.sh
   chmod +x llvm.sh
   sudo ./llvm.sh 20
-  sudo apt-get install -y clang-20 lld-20 g++-13 libstdc++-13-dev
+  apt_install clang-20 lld-20 g++-13 libstdc++-13-dev
   rm -f llvm.sh
   echo "::endgroup::"
 fi
