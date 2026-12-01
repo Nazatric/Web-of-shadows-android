@@ -116,9 +116,13 @@ rex::Result<void> Port::Init(rex::ui::IUISystem& ui) {
   listener_guard_ = std::make_unique<rex::ScopeGuard>(ui.AddEventListener(*touch_listener_));
   ui.ShowOverlay(touch::kOverlayName, touch::Settings().enabled.Get());
 
+  // The video mode is the size the title renders at (1280x720 on Android); the window is the
+  // phone's panel in its current orientation and is known only once the window is up. The overlay
+  // reads it from the UI system on every frame and logs it the first time it has it.
   const rex::VideoMode mode = ui.GetVideoMode();
-  REXLOG_INFO("wos: window {}x{}, touch controls {}", mode.width, mode.height,
-              touch::Settings().enabled.Get() ? "on" : "off");
+  const rex::ui::WindowSize window = ui.GetWindowSize();
+  REXLOG_INFO("wos: video mode {}x{}, window {}x{}, touch controls {}", mode.width, mode.height,
+              window.width_px, window.height_px, touch::Settings().enabled.Get() ? "on" : "off");
   return rex::Ok();
 }
 

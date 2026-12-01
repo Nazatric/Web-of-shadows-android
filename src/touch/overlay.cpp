@@ -163,6 +163,14 @@ bool TouchOverlay::Draw(ImGuiIO& io) {
     controls_.SetLayout(layout);
   }
 
+  // The controls are laid out and hit-tested in the window's physical pixels, the space the
+  // touch events arrive in. Keep the control state's size in step with the window on every frame
+  // rather than only on a resize event: the size is 0x0 until the first resize arrives, and on
+  // Android the window is created and rotated (portrait -> landscape) before the game is up.
+  const rex::ui::WindowSize window = ui_->GetWindowSize();
+  if (window.width_px > 0 && window.height_px > 0) {
+    controls_.SetWindowSize(static_cast<float>(window.width_px), static_cast<float>(window.height_px));
+  }
   const DrawList list = controls_.Snapshot();
   if (list.width <= 0.0f || list.height <= 0.0f || io.DisplaySize.x <= 0.0f) {
     return true;
@@ -183,6 +191,12 @@ bool TouchOverlay::Draw(ImGuiIO& io) {
   }
 
   if (settings.enabled.Get()) {
+    if (!size_logged_) {
+      size_logged_ = true;
+      REXLOG_INFO("touch: controls laid out for a {}x{} window, drawn at {}x{} ({:.2f}x scale)",
+                  static_cast<int>(list.width), static_cast<int>(list.height),
+                  static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y), sx);
+    }
     DrawControls(io, logical);
     DrawHandle(io, logical);
     if (toolbar_open_) {

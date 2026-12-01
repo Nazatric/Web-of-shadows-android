@@ -44,6 +44,9 @@ void TouchListener::OnUIEvent(const rex::ui::UIEvent& event) {
 
 void TouchListener::OnInputEvent(rex::InputEvent& event) {
   switch (event.type) {
+    // The UI system sends its resize InputEvent to the input system alone, never to the UI
+    // listeners; the window size reaches the controls from the overlay's Draw, which reads it from
+    // the UI system every frame. This stays for a driver that does route it here.
     case rex::InputEvent::Type::kResize:
       if (event.width > 0 && event.height > 0) {
         controls_.SetWindowSize(static_cast<float>(event.width), static_cast<float>(event.height));

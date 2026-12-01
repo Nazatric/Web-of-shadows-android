@@ -1012,5 +1012,48 @@ def patch_vulkan_android_device_requirements():
     )
 
 
+def patch_ui_window_size_query():
+    # The host's touch controls live in physical pixels, the space the SDL driver delivers its
+    # mouse and touch events in (event coordinates x pixel density), and the ImGui host turns them
+    # into logical units with the same content scale. To place and hit-test them, the host needs the
+    # window's size in pixels. IUISystem only exposes GetVideoMode(), the size the title sees, and
+    # the pixel size reaches the outside in no other way: the resize is a UIEvent (kResize) that
+    # carries no size, the InputEvent::kResize built from it goes to the input system alone, and
+    # the size is read from the driver inside the dispatch, before listeners run. The state already
+    # holds it (window_width/window_height, set on every resize); this adds the one query.
+    replace(
+        "include/rex/ui/ui_system.h",
+        "  /** Returns the video mode built from ui.resolution and ui.video_mode_*. Any thread. */\n"
+        "  virtual VideoMode GetVideoMode() const = 0;\n",
+        "  /** Returns the video mode built from ui.resolution and ui.video_mode_*. Any thread. */\n"
+        "  virtual VideoMode GetVideoMode() const = 0;\n"
+        "\n"
+        "  /**\n"
+        "   * Returns the window's client area in pixels, the space mouse and touch events are in. Zero\n"
+        "   * before the window opened. UI thread.\n"
+        "   */\n"
+        "  virtual ui::WindowSize GetWindowSize() const = 0;\n",
+    )
+    replace(
+        "src/ui/ui_system.h",
+        "  VideoMode GetVideoMode() const override;\n",
+        "  VideoMode GetVideoMode() const override;\n"
+        "  ui::WindowSize GetWindowSize() const override;\n",
+    )
+    replace(
+        "src/ui/ui_system.cpp",
+        "bool UISystem::HasWindow() const {\n"
+        "  return state_->window_open.load();\n"
+        "}\n",
+        "bool UISystem::HasWindow() const {\n"
+        "  return state_->window_open.load();\n"
+        "}\n"
+        "\n"
+        "ui::WindowSize UISystem::GetWindowSize() const {\n"
+        "  return ui::WindowSize{state_->window_width, state_->window_height};\n"
+        "}\n",
+    )
+
+
 if __name__ == "__main__":
     globals()[sys.argv[1]]()

@@ -44,6 +44,7 @@ class TouchOverlay final : public rex::ui::DialogBase {
   wos::touch::Atlas atlas_;  // the Kenney sprite texture, made on the first frame that draws
   std::string applied_layout_;
   bool toolbar_open_ = false;
+  bool size_logged_ = false;  // the window size is logged once, the first frame it is known
   std::string selected_;      // control under the editor's size slider
   std::string dragging_;      // control being moved
   float drag_origin_x_ = 0.0f;
