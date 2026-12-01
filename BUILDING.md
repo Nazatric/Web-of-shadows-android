@@ -121,6 +121,12 @@ is replaced by a stub, and the script has to decrypt, extract and report for bot
 and fail on a wrong key or a missing secret. The CI's tests job runs it; the download itself needs
 a real release asset.
 
+`scripts/ci/sha256sums.sh` writes the SHA-256 listings: of one packaged folder (into its own
+`SHA256SUMS.txt`, `./file` paths) or of every artifact folder at once (`Folder/file` paths,
+the listing a release carries). `scripts/ci/test-sha256sums.sh` checks both shapes, that they
+verify with `sha256sum -c`, and that a listing neither includes itself nor gains a line for
+standard input when a folder has nothing to list; the tests job runs it.
+
 ## CI (GitHub Actions)
 
 `.github/workflows/build.yml` runs on every push, pull request, `v*` tag and manual dispatch:

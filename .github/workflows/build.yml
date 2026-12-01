@@ -66,6 +66,10 @@ jobs:
       - name: The game fetch script
         run: scripts/ci/annotate.sh scripts/ci/test-fetch-game.sh
 
+      # The sums a release publishes, in both shapes the workflow writes them.
+      - name: The checksum script
+        run: scripts/ci/annotate.sh scripts/ci/test-sha256sums.sh
+
   # Codegen is the step a title build cannot do without, and its recipe (clang 20 from apt.llvm.org,
   # libstdc++ headers from a GCC install) only runs once the game files are available. This job
   # runs it on every push, so the day the owner supplies the dump is not the day it breaks.
@@ -236,7 +240,7 @@ jobs:
           EOF
             echo "Port code only: no APK (no game files in this run)."
           fi
-          (cd "$name" && find . -type f ! -name README.txt -exec sha256sum {} \; > SHA256SUMS.txt)
+          scripts/ci/sha256sums.sh "$name"
 
       - name: Build summary
         if: always()
@@ -353,7 +357,7 @@ jobs:
           EOF
             echo "Port code only: no EXE (no game files in this run)."
           fi
-          (cd "$name" && find . -type f ! -name README.txt -exec sha256sum {} \; > SHA256SUMS.txt)
+          scripts/ci/sha256sums.sh "$name"
 
       - name: Build summary
         if: always()
@@ -381,19 +385,17 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
+      # The listing is written by scripts/ci/sha256sums.sh, which the tests job checks.
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           path: artifacts
       - name: SHA-256 of every file
         run: |
-          mkdir -p artifacts && cd artifacts
-          : > SHA256SUMS.txt
-          for dir in */; do
-            [ -d "$dir" ] || continue
-            find "$dir" -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum >> SHA256SUMS.txt
-          done
-          cat SHA256SUMS.txt
+          mkdir -p artifacts
+          cd artifacts
+          "$GITHUB_WORKSPACE/scripts/ci/sha256sums.sh"
           {
             echo "## SHA-256"
             echo

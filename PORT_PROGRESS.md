@@ -52,6 +52,7 @@ on every job.
 | WOS-TOUCH-05 | Overlay + layout editor | BUILD VERIFIED | `src/touch/overlay.cpp` (ImGui) |
 | WOS-TOUCH-06 | Touch model tests in CI | Done | job "Touch model tests" — green on every run since the first |
 | WOS-CI-05 | The game fetch script's logic, tested without the game | TEST VERIFIED | `scripts/ci/test-fetch-game.sh` (11 checks) in the tests job |
+| WOS-CI-06 | SHA-256 checksums of the packages and of a release | Logic TEST VERIFIED; a release has not been published | `scripts/ci/sha256sums.sh` writes both shapes (a package's own `SHA256SUMS.txt`, and one listing over every artifact folder); `scripts/ci/test-sha256sums.sh` (10 checks) verifies both with `sha256sum -c` and pins the two traps: a listing that includes itself, and a `-` line for standard input when a folder has nothing to list. The `Release` job waits for a `v*` tag |
 | WOS-TOUCH-07 | Gamepad alongside touch | IMPLEMENTED (by configuration) | `hid.drivers=touch,sdl3`, `hid.shared_pads=true`; needs the title to observe |
 | WOS-AND-01 | Gradle project | BUILD VERIFIED | `android/`; `gradle :app:assembleRelease` ran in CI |
 | WOS-AND-02 | Manifest, resources, icon | BUILD VERIFIED | `android/app/src/main/`; packaged by the shell APK build |
@@ -59,7 +60,7 @@ on every job.
 | WOS-AND-04 | Host codegen tool for Android cross builds | **BUILD VERIFIED** | `scripts/ci/build-host-tool.sh`: clang 20 from apt.llvm.org, the SDK's host dependencies, the `rexglue` target (549 build steps), then the tool's `--help`. The job "Host codegen tool (Linux x64)" runs it on every push; the Android job calls the same script before codegen. Pointing it at a `default.xex` is still blocked (B-01) |
 | WOS-AND-05 | Android shell APK (no title) | BUILD VERIFIED | step "Build the Android shell without the title" produces `app-release.apk`; it is not published, since it has no `libmain.so` |
 | WOS-WIN-01 | Windows preset and target | BUILD VERIFIED | `port-code-only` build of every SDK library and module with clang 22 on `windows-latest` |
-| WOS-WIN-02 | Windows packaging | IMPLEMENTED | workflow "Package" step; waits for an EXE to package |
+| WOS-WIN-02 | Windows packaging | IMPLEMENTED; the folder and its checksums are produced in CI | workflow "Package" step + `scripts/ci/sha256sums.sh`; an EXE to package waits for the title |
 | WOS-CI-01 | Workflow (tests, host tool, Android, Windows, checksums, release) | Done | `.github/workflows/build.yml`; green at `8972257` (six jobs, release skipped off a tag) |
 | WOS-CI-02 | Optional APK signing from `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` | Done | the "Prepare the signing key" step decodes the secret to a file and passes it to Gradle; without it the debug key signs |
 | WOS-CI-03 | Optional title build from the encrypted game asset | Logic TEST VERIFIED; the download and the codegen it gates have not run | `scripts/fetch-game.sh` against a synthetic archive (`scripts/ci/test-fetch-game.sh`, run by the tests job): both archive layouts decrypt and extract byte identical, a wrong key and a missing secret fail without leaving a partial `game/`. A real release asset and `default.xex` are still needed for the rest (B-01) |
