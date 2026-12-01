@@ -5,9 +5,9 @@
 //
 // Android: SDL's Java activity loads libmain.so and calls SDL_main on the thread it creates.
 // SDL_main.h renames the main() that REX_DETAIL_ENTRY_POINTS defines to SDL_main, so the same
-// macro serves both, and the platform's AndroidInitialize runs first, as the SDK's memory and
-// thread code needs the API level it reads. The window comes from SDL; SDK patch 0003 hands its
-// ANativeWindow to the Vulkan presenter.
+// macro serves both. RunApp calls rex::platform::AndroidInitialize first: it loads the shared
+// memory entry point the SDK's memory code uses from API 26. The window comes from SDL; SDK
+// patch 0003 hands its ANativeWindow to the Vulkan presenter.
 
 #include <rex/app/title_app.h>
 #include <rex/cli.h>
@@ -53,10 +53,19 @@ class WoSApp final : public rex::app::TitleApp {
 };
 
 int RunApp(WoSApp& app, const rex::CLIArgList& args) {
+#if defined(__ANDROID__)
+  // Loads libandroid.so's shared memory entry point for API 26+, before any guest memory maps.
+  rex::platform::AndroidInitialize();
+#endif
+  int exit_code = 1;
   if (app.Init(args) && app.LaunchTitle()) {
     app.Run();
   }
-  return app.Shutdown();
+  exit_code = app.Shutdown();
+#if defined(__ANDROID__)
+  rex::platform::AndroidShutdown();
+#endif
+  return exit_code;
 }
 
 }  // namespace

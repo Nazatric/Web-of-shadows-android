@@ -158,7 +158,7 @@ void TouchOverlay::DrawHandle(ImGuiIO& io, const DrawList& list) {
     if (ImGui::Button(toolbar_open_ ? "x" : "...", ImVec2(size, size))) {
       toolbar_open_ = !toolbar_open_;
       if (!toolbar_open_) {
-        Settings().edit_mode.Set(false);
+        (void)Settings().edit_mode.Set(false);
       }
     }
     ImGui::PopStyleColor(4);

@@ -64,11 +64,18 @@ else ()
   find_package(rexglue 0.12 REQUIRED CONFIG)
 endif ()
 
-rexglue_project(wos OUTPUT_DIR generated/wos)
-
+# The title is linked only when a codegen run has produced generated/wos/wos_init.h. Without it,
+# rexglue_project is not called at all: it makes generated/wos/sources.cmake a configure
+# dependency, so the first ninja run would execute the codegen step, which needs the executable.
 if (WOS_BUILD_TITLE AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/wos/wos_init.h")
   message(STATUS "wos: generated/wos/wos_init.h is absent (no codegen run yet); building the port code only")
   set(WOS_BUILD_TITLE OFF)
+endif ()
+
+if (WOS_BUILD_TITLE)
+  rexglue_project(wos OUTPUT_DIR generated/wos)
+else ()
+  set(REXGLUE_ENTRYPOINT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated/wos")
 endif ()
 
 string(TOUPPER "${WOS_GAME_NAME}" WOS_GAME_NAME_UPPER)
