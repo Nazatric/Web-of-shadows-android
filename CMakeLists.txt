@@ -27,6 +27,31 @@ option(WOS_BUILD_TESTS "Build the touch model tests (tests/, standard library on
 option(WOS_TOUCH_TESTS_ONLY "WOS_BUILD_TESTS without the SDK: the touch model is standard C++" OFF)
 
 # ---------------------------------------------------------------------------
+# The arm64 fiber context switch of SDK patch 0007, run on a Linux arm64 host (the same kernel
+# struct sigcontext lies under Android's ucontext_t). Built from the patched SDK tree when
+# REXSDK_DIR names one; tests/fiber_ucontext_test.cpp says what it covers.
+# ---------------------------------------------------------------------------
+macro (wos_add_fiber_switch_test)
+  if (REXSDK_DIR AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+      AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64")
+    if (EXISTS "${REXSDK_DIR}/src/base/fiber_ucontext_aarch64.cpp")
+      enable_language(ASM)
+      add_executable(wos_fiber_ucontext_test tests/fiber_ucontext_test.cpp
+                      "${REXSDK_DIR}/src/base/fiber_ucontext_aarch64.cpp"
+                      "${REXSDK_DIR}/src/base/fiber_ucontext_aarch64.S")
+      target_include_directories(wos_fiber_ucontext_test PRIVATE "${REXSDK_DIR}/include"
+                                                                 "${REXSDK_DIR}/src")
+      target_compile_options(wos_fiber_ucontext_test PRIVATE -Wall -Wextra -Wshadow -Werror)
+      target_compile_features(wos_fiber_ucontext_test PRIVATE cxx_std_23)
+      add_test(NAME wos_fiber_ucontext_test COMMAND wos_fiber_ucontext_test)
+    else ()
+      message(STATUS "wos: ${REXSDK_DIR} has no patch 0007; the fiber switch test is not built "
+                     "(scripts/apply-sdk-patches.sh)")
+    endif ()
+  endif ()
+endmacro ()
+
+# ---------------------------------------------------------------------------
 # The touch model alone, for a quick test run without the SDK.
 # ---------------------------------------------------------------------------
 if (WOS_TOUCH_TESTS_ONLY)
@@ -36,6 +61,7 @@ if (WOS_TOUCH_TESTS_ONLY)
   target_include_directories(wos_touch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(wos_touch_test PRIVATE cxx_std_23)
   add_test(NAME wos_touch_test COMMAND wos_touch_test)
+  wos_add_fiber_switch_test()
   return()
 endif ()
 
@@ -158,7 +184,10 @@ if (WOS_BUILD_TITLE)
     set_target_properties(wos PROPERTIES OUTPUT_NAME "${WOS_GAME_NAME}")
   endif ()
 else ()
-  add_custom_target(wos_port_code DEPENDS wos_common)
+  # The default target builds this: the SDK's libraries and modules for the target, then the port
+  # sources. (wos_common is an object library, which does not pull its link dependencies in.)
+  add_custom_target(wos_port_code)
+  add_dependencies(wos_port_code wos_common)
   message(STATUS "wos: building the port code only (WOS_BUILD_TITLE=${WOS_BUILD_TITLE}); run the "
                  "codegen step to link the title, see BUILDING.md")
 endif ()
@@ -173,4 +202,5 @@ if (WOS_BUILD_TESTS)
   target_include_directories(wos_touch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(wos_touch_test PRIVATE cxx_std_23)
   add_test(NAME wos_touch_test COMMAND wos_touch_test)
+  wos_add_fiber_switch_test()
 endif ()

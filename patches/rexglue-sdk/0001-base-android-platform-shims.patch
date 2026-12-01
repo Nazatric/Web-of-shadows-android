@@ -45,7 +45,7 @@ index fec2649c..f3c56e37 100644
    target_link_libraries(rexbase PUBLIC Iconv::Iconv)
  endif ()
 diff --git a/src/base/crash_posix.cpp b/src/base/crash_posix.cpp
-index 51824a1e..a9ddf712 100644
+index 51824a1e..8d54ad34 100644
 --- a/src/base/crash_posix.cpp
 +++ b/src/base/crash_posix.cpp
 @@ -20,7 +20,11 @@
@@ -85,7 +85,7 @@ index 51824a1e..a9ddf712 100644
 +int CaptureBacktrace(void** frames, int capacity) {
 +  UnwindCapture capture{frames, capacity};
 +  _Unwind_Backtrace(UnwindFrame, &capture);
-+  return capture->count;
++  return capture.count;
 +}
 +#else
 +int CaptureBacktrace(void** frames, int capacity) { return backtrace(frames, capacity); }

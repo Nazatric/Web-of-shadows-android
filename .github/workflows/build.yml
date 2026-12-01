@@ -28,15 +28,36 @@ permissions:
 
 jobs:
   tests:
-    name: Touch model tests
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Touch model tests
+            os: ubuntu-24.04
+          # The arm64 fiber context switch (SDK patch 0007) runs here: the touch model's tests
+          # run too, and the test's own logic is the same as on x86_64.
+          - name: Fiber switch tests (arm64 Linux)
+            os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: third_party/rexglue-sdk   # the SDK sources the fiber test compiles
+      - name: Apply the SDK patches
+        if: runner.arch == 'ARM64'
+        run: scripts/apply-sdk-patches.sh
       - name: Configure
-        run: scripts/ci/annotate.sh cmake -S . -B out/tests -G Ninja -DWOS_BUILD_TESTS=ON -DWOS_TOUCH_TESTS_ONLY=ON
+        run: |
+          extra=""
+          if [ "$RUNNER_ARCH" = ARM64 ]; then extra="-DREXSDK_DIR=third_party/rexglue-sdk"; fi
+          scripts/ci/annotate.sh cmake -S . -B out/tests -G Ninja -DWOS_BUILD_TESTS=ON -DWOS_TOUCH_TESTS_ONLY=ON $extra
       - name: Build and run
         run: |
           scripts/ci/annotate.sh cmake --build out/tests --target wos_touch_test
+          if [ "$RUNNER_ARCH" = ARM64 ]; then
+            scripts/ci/annotate.sh cmake --build out/tests --target wos_fiber_ucontext_test
+          fi
           ctest --test-dir out/tests --output-on-failure
 
   android:
@@ -153,7 +174,8 @@ jobs:
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_shared \
             -DREXSDK_DIR=third_party/rexglue-sdk -DWOS_BUILD_TITLE=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
           echo "NDK: $ANDROID_HOME/ndk/$NDK_VERSION"
-          scripts/ci/annotate.sh cmake --build out/port --target wos_common
+          # The default target: every SDK library and module for arm64, then the port sources.
+          scripts/ci/annotate.sh cmake --build out/port
 
       - name: Build the Android shell without the title
         # The same Gradle build as below, with WOS_BUILD_TITLE=OFF: it exercises the AGP
@@ -286,7 +308,8 @@ jobs:
           if [ "${{ steps.game.outputs.game }}" = present ]; then
             scripts/ci/annotate.sh cmake --build --preset windows-x64 --target wos
           else
-            scripts/ci/annotate.sh cmake --build --preset port-code-only --target wos_common
+            # The default target: every SDK library and module for x64, then the port sources.
+            scripts/ci/annotate.sh cmake --build --preset port-code-only
           fi
 
       - name: Package

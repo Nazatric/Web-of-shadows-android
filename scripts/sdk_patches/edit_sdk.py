@@ -96,7 +96,7 @@ int GetAndroidAPILevel();
         "      reinterpret_cast<void*>(_Unwind_GetIP(context));\n"
         "  return _URC_NO_REASON;\n}\n\n"
         "int CaptureBacktrace(void** frames, int capacity) {\n  UnwindCapture capture{frames, capacity};\n"
-        "  _Unwind_Backtrace(UnwindFrame, &capture);\n  return capture->count;\n}\n#else\n"
+        "  _Unwind_Backtrace(UnwindFrame, &capture);\n  return capture.count;\n}\n#else\n"
         "int CaptureBacktrace(void** frames, int capacity) { return backtrace(frames, capacity); }\n#endif\n\n"
         "void LogBacktrace() {\n  void* frames[kBacktraceFrames] = {};\n  const int count = CaptureBacktrace(frames, kBacktraceFrames);\n",
     )
@@ -324,7 +324,18 @@ def patch_android_module_dlopen():
 
 def patch_cross_compile_host_tool():
     # A cross build (the NDK) cannot run the rexglue codegen tool it builds for the target. Let the
-    # project name a host executable with REXGLUE_HOST_TOOL instead of the in-tree target.
+    # project name a host executable with REXGLUE_HOST_TOOL instead of the in-tree target, and
+    # keep the target-built tool out of the default target: nothing can run it.
+    replace(
+        "CMakeLists.txt",
+        "add_subdirectory(src/codegen)\nadd_subdirectory(src/rexglue)\n",
+        "add_subdirectory(src/codegen)\n"
+        "if (CMAKE_CROSSCOMPILING)\n"
+        "  add_subdirectory(src/rexglue EXCLUDE_FROM_ALL)\n"
+        "else ()\n"
+        "  add_subdirectory(src/rexglue)\n"
+        "endif ()\n",
+    )
     replace(
         "cmake/rexglue_project.cmake",
         "  rexglue_add_codegen(\n    ${name}_codegen\n    MANIFEST \"${CMAKE_CURRENT_SOURCE_DIR}/${name}_manifest.toml\"\n"
@@ -346,6 +357,295 @@ def patch_cross_compile_host_tool():
         "    OUTPUT_DIR \"${CMAKE_CURRENT_SOURCE_DIR}/${_rexglue_project_OUTPUT_DIR}\"\n"
         "    WORKING_DIRECTORY \"${CMAKE_CURRENT_SOURCE_DIR}\"\n"
         "    TOOL ${_rexglue_codegen_tool} ${_rexglue_codegen_max_file_size}\n",
+    )
+
+
+def patch_android_aarch64_fibers():
+    # bionic has no getcontext, setcontext, makecontext or swapcontext, and the SDK's fiber code
+    # (guest Xbox 360 fibers) is written against them. The arm64 switch works on the kernel's
+    # ucontext_t, which is what a signal frame holds on every arm64 Linux-like system, so
+    # fiber_posix.cpp stays as it is: it maps the four POSIX names onto these for Android only,
+    # and tests/fiber_ucontext_test.cpp runs the same switch on a Linux arm64 host.
+    write(
+        "src/base/fiber_ucontext_aarch64.h",
+        """/** \\file fiber_ucontext_aarch64.h
+ * @brief getcontext, setcontext, makecontext and swapcontext for arm64 Linux-like systems, for
+ *        bionic, which lacks them.
+ *
+ * @license     BSD 3-Clause License
+ *              See LICENSE file in the project root for full license text.
+ */
+
+#pragma once
+
+#include <rex/platform.h>
+
+#if REX_PLATFORM_LINUX && defined(__aarch64__)
+
+#include <ucontext.h>
+
+namespace rex::platform::fiber_ucontext {
+
+/** Records the caller in the context, as getcontext; returns 0. */
+int GetContext(ucontext_t* ucp);
+
+/** Switches to the context, saving the calling context first, as swapcontext; returns 0 once
+ * the calling context is resumed. */
+int SwapContext(ucontext_t* save, const ucontext_t* load);
+
+/** Prepares the context to run func(argc, ...) on uc_stack, continuing in uc_link when it
+ * returns, as makecontext. */
+void MakeContext(ucontext_t* ucp, void (*func)(), int argc, ...);
+
+}  // namespace rex::platform::fiber_ucontext
+
+#endif
+""",
+    )
+
+    write(
+        "src/base/fiber_ucontext_aarch64.cpp",
+        """// getcontext, setcontext, makecontext and swapcontext for arm64 Linux-like systems, written for
+// bionic, which has none of them. The context is the kernel's ucontext_t: the registers live in uc_mcontext, a struct
+// sigcontext, and the switch itself is rex_fiber_switch in fiber_ucontext_aarch64.S. The fiber
+// code (fiber_posix.cpp) reaches these through the POSIX names.
+
+#include "base/fiber_ucontext_aarch64.h"
+
+#if REX_PLATFORM_LINUX && defined(__aarch64__)
+
+#include <asm/sigcontext.h>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <signal.h>
+#include <ucontext.h>
+
+namespace rex::platform::fiber_ucontext {
+
+namespace {
+
+using Reg = __u64;
+
+// The assembly addresses the registers from &regs[0]. These hold as long as the kernel's struct
+// sigcontext keeps its order: x0..x30, sp, pc, pstate, then the FP/SIMD area.
+static_assert(offsetof(struct sigcontext, sp) - offsetof(struct sigcontext, regs) ==
+              31 * sizeof(Reg));
+static_assert(offsetof(struct sigcontext, pc) - offsetof(struct sigcontext, regs) ==
+              32 * sizeof(Reg));
+static_assert(offsetof(struct sigcontext, __reserved) - offsetof(struct sigcontext, regs) ==
+              35 * sizeof(Reg));
+static_assert(sizeof(struct fpsimd_context) == 528);
+
+// Records the caller in *save unless it is null, then resumes *load unless it is null, returning
+// 0 where it lands.
+extern "C" Reg rex_fiber_switch(Reg* save, const Reg* load);
+
+// The entry of a context made by MakeContext: calls the function in x20, then continues in the
+// context in x19 (uc_link) or exits.
+extern "C" void rex_fiber_start_context();
+
+Reg* Registers(ucontext_t* ucp) { return ucp->uc_mcontext.regs; }
+const Reg* Registers(const ucontext_t* ucp) { return ucp->uc_mcontext.regs; }
+
+[[noreturn]] void SetContext(const ucontext_t* ucp) {
+  sigprocmask(SIG_SETMASK, &ucp->uc_sigmask, nullptr);
+  rex_fiber_switch(nullptr, Registers(ucp));
+  std::abort();  // not reached: the switch lands in the resumed context
+}
+
+}  // namespace
+
+int GetContext(ucontext_t* ucp) {
+  rex_fiber_switch(Registers(ucp), nullptr);
+  return 0;
+}
+
+int SwapContext(ucontext_t* save, const ucontext_t* load) {
+  sigprocmask(SIG_SETMASK, &load->uc_sigmask, &save->uc_sigmask);
+  rex_fiber_switch(Registers(save), Registers(load));
+  return 0;
+}
+
+void MakeContext(ucontext_t* ucp, void (*func)(), int argc, ...) {
+  // As glibc's makecontext: x19 holds uc_link and x20 the function, the entry stub calls it on
+  // the stack given, with the first eight arguments in x0..x7 and the rest at the top of the
+  // stack, which stays 16 byte aligned.
+  Reg* sp = reinterpret_cast<Reg*>(reinterpret_cast<uintptr_t>(ucp->uc_stack.ss_sp) +
+                                   ucp->uc_stack.ss_size);
+  sp -= argc < 8 ? 0 : argc - 8;
+  sp = reinterpret_cast<Reg*>(reinterpret_cast<uintptr_t>(sp) & ~uintptr_t{15});
+  Reg* const regs = Registers(ucp);
+  regs[19] = reinterpret_cast<Reg>(ucp->uc_link);
+  regs[20] = reinterpret_cast<Reg>(func);
+  regs[29] = 0;
+  regs[30] = 0;
+  ucp->uc_mcontext.sp = reinterpret_cast<Reg>(sp);
+  ucp->uc_mcontext.pc = reinterpret_cast<Reg>(&rex_fiber_start_context);
+  va_list args;
+  va_start(args, argc);
+  for (int i = 0; i < argc; ++i) {
+    const Reg value = va_arg(args, Reg);
+    if (i < 8) {
+      regs[i] = value;
+    } else {
+      sp[i - 8] = value;
+    }
+  }
+  va_end(args);
+}
+
+}  // namespace rex::platform::fiber_ucontext
+
+extern "C" [[noreturn]] void rex_fiber_set_context(const ucontext_t* ucp) {
+  rex::platform::fiber_ucontext::SetContext(ucp);
+}
+
+#endif
+""",
+    )
+
+    write(
+        "src/base/fiber_ucontext_aarch64.S",
+        """// Fiber context switch for Android arm64. bionic has no getcontext or swapcontext, so the SDK's
+// fiber code (fiber_posix.cpp) uses these on the kernel's ucontext_t: the register block is
+// uc_mcontext, a struct sigcontext, and the FP/SIMD state goes into its reserved area as the
+// struct fpsimd_context record a signal frame carries. Offsets are relative to &regs[0], and
+// fiber_ucontext_aarch64.cpp asserts them against the headers.
+//
+//   rex_fiber_switch(save, load)
+//     save  &regs[0] of the context the caller is recorded in, or null
+//     load  &regs[0] of the context to resume, or null
+//   Records the callee-saved state of the caller in *save (if any) and resumes *load (if any),
+//   where the switch returns 0; without a load it returns 0 to its caller. Caller-saved
+//   registers are not kept: a switch is a call.
+
+#define REG(n) (8 * (n))
+#define SP (8 * 31)
+#define PC (8 * 32)
+#define FPSIMD (8 * 35)
+#define FPSIMD_V8 (16 + 8 * 16)
+#define FPSIMD_MAGIC 0x46508001
+#define FPSIMD_SIZE 528
+
+	.text
+	.align 2
+
+	.globl rex_fiber_switch
+	.type rex_fiber_switch, %function
+rex_fiber_switch:
+	cbz	x0, .Lresume
+	stp	x19, x20, [x0, #REG(19)]
+	stp	x21, x22, [x0, #REG(21)]
+	stp	x23, x24, [x0, #REG(23)]
+	stp	x25, x26, [x0, #REG(25)]
+	stp	x27, x28, [x0, #REG(27)]
+	stp	x29, x30, [x0, #REG(29)]
+	mov	x9, sp
+	str	x9, [x0, #SP]
+	str	x30, [x0, #PC]
+	add	x9, x0, #FPSIMD
+	movz	w10, #0x8001
+	movk	w10, #0x4650, lsl #16  // FPSIMD_MAGIC
+	mov	w11, #FPSIMD_SIZE
+	stp	w10, w11, [x9]
+	mrs	x10, fpsr
+	mrs	x11, fpcr
+	stp	w10, w11, [x9, #8]
+	stp	q8, q9, [x9, #FPSIMD_V8]
+	stp	q10, q11, [x9, #(FPSIMD_V8 + 32)]
+	stp	q12, q13, [x9, #(FPSIMD_V8 + 64)]
+	stp	q14, q15, [x9, #(FPSIMD_V8 + 96)]
+.Lresume:
+	cbz	x1, .Lreturn
+	add	x9, x1, #FPSIMD
+	ldp	q8, q9, [x9, #FPSIMD_V8]
+	ldp	q10, q11, [x9, #(FPSIMD_V8 + 32)]
+	ldp	q12, q13, [x9, #(FPSIMD_V8 + 64)]
+	ldp	q14, q15, [x9, #(FPSIMD_V8 + 96)]
+	ldp	w10, w11, [x9, #8]
+	msr	fpsr, x10
+	msr	fpcr, x11
+	ldp	x19, x20, [x1, #REG(19)]
+	ldp	x21, x22, [x1, #REG(21)]
+	ldp	x23, x24, [x1, #REG(23)]
+	ldp	x25, x26, [x1, #REG(25)]
+	ldp	x27, x28, [x1, #REG(27)]
+	ldp	x29, x30, [x1, #REG(29)]
+	ldr	x9, [x1, #SP]
+	mov	sp, x9
+	ldr	x16, [x1, #PC]
+	mov	x0, #0
+	br	x16
+.Lreturn:
+	mov	x0, #0
+	ret
+	.size	rex_fiber_switch, . - rex_fiber_switch
+
+// The entry of a context made by MakeContext: calls the function in x20 on the stack it was
+// given, then continues in uc_link (x19) or exits, as glibc's __start_context does.
+	.globl	rex_fiber_start_context
+	.type	rex_fiber_start_context, %function
+rex_fiber_start_context:
+	blr	x20
+	mov	x0, x19
+	cbz	x0, .Lexit
+	bl	rex_fiber_set_context
+.Lexit:
+	mov	x0, #0
+	bl	exit
+	.size	rex_fiber_start_context, . - rex_fiber_start_context
+
+	.section .note.GNU-stack,"",%progbits
+""",
+    )
+
+    replace(
+        "src/base/fiber_posix.cpp",
+        "#include <rex/platform.h>\n#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC\n",
+        "#include <rex/platform.h>\n#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC\n\n"
+        "#if REX_PLATFORM_ANDROID\n"
+        "// bionic has no ucontext functions; fiber_ucontext_aarch64 provides them for arm64.\n"
+        "#include \"base/fiber_ucontext_aarch64.h\"\n"
+        "#define getcontext(ucp) ::rex::platform::fiber_ucontext::GetContext(ucp)\n"
+        "#define makecontext ::rex::platform::fiber_ucontext::MakeContext\n"
+        "#define swapcontext(save, load) ::rex::platform::fiber_ucontext::SwapContext(save, load)\n"
+        "#endif\n",
+    )
+
+    # The assembler builds the .S (CMake drops assembly sources unless the language is enabled).
+    replace(
+        "CMakeLists.txt",
+        "add_compile_options(\n  -Wall -Wextra -Wshadow -Wshadow-field -Wshadow-field-in-constructor-modified -Werror\n"
+        ")\n\nadd_subdirectory(src/base)\n",
+        "add_compile_options(\n  -Wall -Wextra -Wshadow -Wshadow-field -Wshadow-field-in-constructor-modified -Werror\n"
+        ")\n\n"
+        "if (ANDROID)\n"
+        "  # The arm64 fiber context switch (src/base/fiber_ucontext_aarch64.S) is assembly.\n"
+        "  enable_language(ASM)\n"
+        "endif ()\n\n"
+        "add_subdirectory(src/base)\n",
+    )
+
+    replace(
+        "src/base/CMakeLists.txt",
+        "  set_source_files_properties(\n"
+        "    exception_handler_posix.cpp fiber_posix.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON\n"
+        "  )\n"
+        "endif ()\n",
+        "  set_source_files_properties(\n"
+        "    exception_handler_posix.cpp fiber_posix.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON\n"
+        "  )\n"
+        "endif ()\n\n"
+        "if (ANDROID)\n"
+        "  if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES \"aarch64|ARM64|arm64\")\n"
+        "    message(FATAL_ERROR \"The Android fiber switch is written for arm64, not \"\n"
+        "                            \"${CMAKE_SYSTEM_PROCESSOR}\")\n"
+        "  endif ()\n"
+        "  # bionic has no ucontext functions; these provide them for the fiber code above.\n"
+        "  target_sources(rexbase PRIVATE fiber_ucontext_aarch64.cpp fiber_ucontext_aarch64.S)\n"
+        "endif ()\n",
     )
 
 

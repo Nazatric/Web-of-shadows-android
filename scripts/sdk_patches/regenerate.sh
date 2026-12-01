@@ -28,6 +28,7 @@ patches=(
   "0004-ppc-unresolved-function-handler|patch_ppc_unresolved_function_handler"
   "0005-android-module-dlopen|patch_android_module_dlopen"
   "0006-cross-compile-host-tool|patch_cross_compile_host_tool"
+  "0007-android-aarch64-fibers|patch_android_aarch64_fibers"
 )
 
 rm -f "$OUT"/[0-9][0-9][0-9][0-9]-*.patch
