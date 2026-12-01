@@ -21,6 +21,7 @@ class TouchInputModule final : public rex::IModule, public rex::IDriverModule {
   [[nodiscard]] rex::Result<void> Init() override;
   void Shutdown() override;
   rex::IInterface* QueryInterface(std::string_view name, rex::u32 version) override;
+  REX_MODULE_SERVES(::rex::IDriverModule)
 
   std::span<const rex::DriverRegistration> GetDrivers() const override;
 };

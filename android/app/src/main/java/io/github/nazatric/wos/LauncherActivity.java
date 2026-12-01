@@ -466,10 +466,62 @@ public class LauncherActivity extends Activity {
             File snapshot = SetupLog.snapshotLogcat(logs);
             boolean crashed = snapshot != null && mentionsCrash(snapshot);
             SetupLog.log(logs, crashed ? "the game's log shows a crash" : "no crash in the game's log");
-            String message = crashed ? getString(R.string.launcher_game_crashed, logs.getAbsolutePath())
-                                     : getString(R.string.launcher_game_closed, logs.getAbsolutePath());
+            String lastError = lastErrorLine(logs);
+            if (lastError != null) {
+                SetupLog.log(logs, "the game's own log ends with: %s", lastError);
+            }
+            String message;
+            if (lastError != null) {
+                message = getString(R.string.launcher_game_error, lastError, logs.getAbsolutePath());
+            } else {
+                message = crashed ? getString(R.string.launcher_game_crashed, logs.getAbsolutePath())
+                                  : getString(R.string.launcher_game_closed, logs.getAbsolutePath());
+            }
             runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
         });
+    }
+
+    /**
+     * The last error of the newest game log in the logs folder (the game's own log, named after the
+     * game, not launcher.log), so the player sees why it stopped without opening the file: "modules
+     * failed: ..." rather than "exited after 1 s". Null when there is no such log or no error in it.
+     */
+    private static String lastErrorLine(File logsFolder) {
+        File newest = null;
+        File[] files = logsFolder.listFiles();
+        if (files == null) {
+            return null;
+        }
+        for (File file : files) {
+            String name = file.getName();
+            if (!name.endsWith(".log") || name.equals(SetupLog.FILE_NAME)) {
+                continue;
+            }
+            if (newest == null || file.lastModified() > newest.lastModified()) {
+                newest = file;
+            }
+        }
+        if (newest == null) {
+            return null;
+        }
+        String lastError = null;
+        try {
+            // The game's lines look like "2026-12-02 01:12:52.029 E core  t26160 modules failed: ...".
+            java.util.regex.Pattern error =
+                    java.util.regex.Pattern.compile("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} E +\\S+ +\\S+ (.*)$");
+            for (String line : Files.readAllLines(newest.toPath(), StandardCharsets.ISO_8859_1)) {
+                java.util.regex.Matcher match = error.matcher(line.trim());
+                if (match.matches()) {
+                    lastError = match.group(1);
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Unreadable: nothing to show.
+        }
+        if (lastError == null) {
+            return null;
+        }
+        return lastError.length() > 160 ? lastError.substring(0, 160) + "..." : lastError;
     }
 
     /** Whether the device's log names a fatal signal or an abort: what a native crash leaves. */

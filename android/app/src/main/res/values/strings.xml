@@ -37,4 +37,5 @@
         from.\nExpected executable SHA-256 %1$s\nFound %2$s</string>
     <string name="launcher_game_closed">The game closed. Its logs are in %1$s</string>
     <string name="launcher_game_crashed">The game crashed. Its logs, with the crash, are in %1$s</string>
+    <string name="launcher_game_error">The game stopped: %1$s (its logs are in %2$s)</string>
 </resources>

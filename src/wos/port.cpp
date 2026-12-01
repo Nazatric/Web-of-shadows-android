@@ -66,7 +66,8 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
     SetTitleDefault(settings, "title.game_root", rex::string::PathToUTF8(*game), false);
   }
 
-  REXLOG_INFO("wos: configured (game root '{}', app root '{}')",
+  // The launcher's arguments (--wos-host-root, --wos-host-game) arrive after this, in Action.
+  REXLOG_INFO("wos: title defaults set (game root '{}', app root '{}' before the command line)",
               paths_.game_root ? rex::string::PathToUTF8(*paths_.game_root) : std::string{"<sdk default>"},
               paths_.app_root.empty() ? std::string{"<sdk default>"} : rex::string::PathToUTF8(paths_.app_root));
   return rex::Ok();
@@ -93,6 +94,9 @@ rex::Result<void> Port::Action(const rex::CLIActionHit& hit) {
   if (paths_.game_root) {
     SetTitleDefault(settings, "title.game_root", rex::string::PathToUTF8(*paths_.game_root), true);
   }
+  REXLOG_INFO("wos: host folders from the command line: app root '{}', game root '{}'",
+              paths_.app_root.empty() ? std::string{"<none>"} : rex::string::PathToUTF8(paths_.app_root),
+              paths_.game_root ? rex::string::PathToUTF8(*paths_.game_root) : std::string{"<none>"});
   return rex::Ok();
 }
 
