@@ -1,5 +1,5 @@
 diff --git a/include/rex/platform/native_window.h b/include/rex/platform/native_window.h
-index c30344ab..ab62fc75 100644
+index c30344a..ab62fc7 100644
 --- a/include/rex/platform/native_window.h
 +++ b/include/rex/platform/native_window.h
 @@ -21,6 +21,7 @@ struct NativeWindow {
@@ -11,7 +11,7 @@ index c30344ab..ab62fc75 100644
    Type type = Type::kNone;
    void* window = nullptr;
 diff --git a/src/gpu/xenos/host/surface.cpp b/src/gpu/xenos/host/surface.cpp
-index e902a8aa..afa3672c 100644
+index e902a8a..afa3672 100644
 --- a/src/gpu/xenos/host/surface.cpp
 +++ b/src/gpu/xenos/host/surface.cpp
 @@ -18,6 +18,8 @@ Surface::TypeIndex NativeSurface::GetType() const {
@@ -24,7 +24,7 @@ index e902a8aa..afa3672c 100644
        return kTypeIndexWin32HWND;
    }
 diff --git a/src/gpu/xenos/host/surface.h b/src/gpu/xenos/host/surface.h
-index 00cbec2f..ad84731b 100644
+index 00cbec2..ad84731 100644
 --- a/src/gpu/xenos/host/surface.h
 +++ b/src/gpu/xenos/host/surface.h
 @@ -36,6 +36,7 @@ class Surface : public rex::NonCopyable {
@@ -54,7 +54,7 @@ index 00cbec2f..ad84731b 100644
    void* GetHINSTANCE() const;
  
 diff --git a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
-index 5645de16..fe47ce0a 100644
+index 5645de1..fe47ce0 100644
 --- a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
 +++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
 @@ -30,6 +30,9 @@
@@ -100,10 +100,10 @@ index 5645de16..fe47ce0a 100644
        case gpu::Surface::kTypeIndexWin32HWND: {
          auto& win32_hwnd_surface = static_cast<const gpu::NativeSurface&>(new_surface);
 diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
-index 035393bf..be05ebc8 100644
+index 035393b..b62f165 100644
 --- a/src/ui/sdl3/sdl3_ui_driver.cpp
 +++ b/src/ui/sdl3/sdl3_ui_driver.cpp
-@@ -350,6 +350,33 @@ struct SDL3UIDriver::State {
+@@ -350,6 +350,38 @@ struct SDL3UIDriver::State {
      }
    }
  
@@ -125,19 +125,24 @@ index 035393bf..be05ebc8 100644
 +    int width = 0;
 +    int height = 0;
 +    if (window) {
-+      SDL_GetWindowSize(window, &width, &height);
++      SDL_GetWindowSizeInPixels(window, &width, &height);
++      if (width <= 0 || height <= 0) {
++        SDL_GetWindowSize(window, &width, &height);
++        const f32 density = GetPixelDensity();
++        width = static_cast<int>(std::trunc(static_cast<f32>(width) * density));
++        height = static_cast<int>(std::trunc(static_cast<f32>(height) * density));
++      }
 +    }
-+    const f32 density = GetPixelDensity();
 +    TouchEvent e(UIEvent::Type::kTouch, static_cast<u32>(event.tfinger.fingerID), action,
-+                 std::trunc(event.tfinger.x * static_cast<f32>(width) * density),
-+                 std::trunc(event.tfinger.y * static_cast<f32>(height) * density));
++                 std::trunc(event.tfinger.x * static_cast<f32>(width)),
++                 std::trunc(event.tfinger.y * static_cast<f32>(height)));
 +    Deliver(e);
 +  }
 +
    void Process(const SDL_Event& event) {
      if (event.type == wakeup_event) {
        return;
-@@ -394,6 +421,14 @@ struct SDL3UIDriver::State {
+@@ -394,6 +426,14 @@ struct SDL3UIDriver::State {
            HandleMouse(event);
          }
          break;
@@ -152,7 +157,7 @@ index 035393bf..be05ebc8 100644
        case SDL_EVENT_DROP_FILE:
          if (event.drop.windowID == window_id) {
            FileDropEvent e(std::filesystem::path(event.drop.data));
-@@ -695,6 +730,12 @@ Result<NativeWindow> SDL3UIDriver::GetNativeWindow() const {
+@@ -695,6 +735,12 @@ Result<NativeWindow> SDL3UIDriver::GetNativeWindow() const {
    NativeWindow result;
    result.sdl = s.window;
    const SDL_PropertiesID props = SDL_GetWindowProperties(s.window);

@@ -1,0 +1,37 @@
+diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
+index 035393b..34791f7 100644
+--- a/src/ui/sdl3/sdl3_ui_driver.cpp
++++ b/src/ui/sdl3/sdl3_ui_driver.cpp
+@@ -361,12 +361,31 @@ struct SDL3UIDriver::State {
+       return;
+     }
+     switch (event.type) {
+-      case SDL_EVENT_QUIT: {
++      case SDL_EVENT_QUIT:
++      case SDL_EVENT_TERMINATING: {
+         quit_requested = true;
+         UIEvent e(UIEvent::Type::kClose);
+         Deliver(e);
+         break;
+       }
++      case SDL_EVENT_WILL_ENTER_BACKGROUND: {
++        has_focus = false;
++        UISetupEvent focus_lost(UIEvent::Type::kFocus);
++        Deliver(focus_lost);
++        UIEvent minimized(UIEvent::Type::kMinimized);
++        Deliver(minimized);
++        break;
++      }
++      case SDL_EVENT_DID_ENTER_FOREGROUND: {
++        UIEvent restored(UIEvent::Type::kRestored);
++        Deliver(restored);
++        has_focus = true;
++        UISetupEvent focus_gained(UIEvent::Type::kFocus);
++        Deliver(focus_gained);
++        UISetupEvent resized(UIEvent::Type::kResize);
++        Deliver(resized);
++        break;
++      }
+       case SDL_EVENT_KEY_DOWN:
+       case SDL_EVENT_KEY_UP:
+         if (event.key.windowID == window_id) {

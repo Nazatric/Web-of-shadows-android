@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0ca73b9f..e05e06f0 100644
+index 0ca73b9..e05e06f 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -149,6 +149,10 @@ if (NOT WIN32)
@@ -27,7 +27,7 @@ index 0ca73b9f..e05e06f0 100644
    if (REX_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
      set(REX_PLATFORM "linux-amd64")
 diff --git a/cmake/rexglue_physical_offset.cmake b/cmake/rexglue_physical_offset.cmake
-index 7ecf0166..1567eff1 100644
+index 7ecf016..1567eff 100644
 --- a/cmake/rexglue_physical_offset.cmake
 +++ b/cmake/rexglue_physical_offset.cmake
 @@ -18,7 +18,7 @@ endif ()
@@ -40,7 +40,7 @@ index 7ecf0166..1567eff1 100644
    if (NOT CMAKE_CROSSCOMPILING)
      execute_process(
 diff --git a/src/gpu/CMakeLists.txt b/src/gpu/CMakeLists.txt
-index ce26b833..7ba9a85a 100644
+index ce26b83..7ba9a85 100644
 --- a/src/gpu/CMakeLists.txt
 +++ b/src/gpu/CMakeLists.txt
 @@ -16,7 +16,7 @@ target_include_directories(

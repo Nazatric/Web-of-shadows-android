@@ -58,10 +58,17 @@ if (WOS_TOUCH_TESTS_ONLY)
   enable_testing()
   add_executable(wos_touch_test tests/touch_test.cpp src/touch/json.cpp src/touch/layout.cpp
                                      src/touch/state.cpp src/touch/sprites.cpp
-                                     src/touch/kenney_sprites.cpp)
+                                     src/touch/kenney_sprites.cpp src/hooks/game_state_model.cpp)
   target_include_directories(wos_touch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(wos_touch_test PRIVATE cxx_std_23)
   add_test(NAME wos_touch_test COMMAND wos_touch_test)
+
+  add_executable(wos_runtime_test tests/unresolved_hook_test.cpp src/hooks/ppc_interpreter.cpp
+                                       src/wos/loose_gamepad.cpp src/hooks/game_state_model.cpp)
+  target_include_directories(wos_runtime_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_features(wos_runtime_test PRIVATE cxx_std_23)
+  add_test(NAME wos_runtime_test COMMAND wos_runtime_test)
+
   wos_add_fiber_switch_test()
   return()
 endif ()
@@ -117,7 +124,10 @@ string(REPLACE "-" " " WOS_GAME_TITLE "${WOS_GAME_NAME}")
 # ---------------------------------------------------------------------------
 add_library(
   wos_common OBJECT
+  src/hooks/game_state.cpp
+  src/hooks/game_state_model.cpp
   src/hooks/hash_table.cpp
+  src/hooks/ppc_interpreter.cpp
   src/hooks/unresolved.cpp
   src/touch/json.cpp
   src/touch/layout.cpp
@@ -127,6 +137,7 @@ add_library(
   src/touch/listener.cpp
   src/touch/overlay.cpp
   src/touch/settings.cpp
+  src/wos/loose_gamepad.cpp
   src/wos/port.cpp
   src/wos/paths.cpp
   src/startup_selftest.cpp
@@ -240,9 +251,17 @@ endif ()
 if (WOS_BUILD_TESTS)
   enable_testing()
   add_executable(wos_touch_test tests/touch_test.cpp src/touch/json.cpp src/touch/layout.cpp
-                                     src/touch/state.cpp)
+                                     src/touch/state.cpp src/touch/sprites.cpp
+                                     src/touch/kenney_sprites.cpp src/hooks/game_state_model.cpp)
   target_include_directories(wos_touch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(wos_touch_test PRIVATE cxx_std_23)
   add_test(NAME wos_touch_test COMMAND wos_touch_test)
+
+  add_executable(wos_runtime_test tests/unresolved_hook_test.cpp src/hooks/ppc_interpreter.cpp
+                                       src/wos/loose_gamepad.cpp src/hooks/game_state_model.cpp)
+  target_include_directories(wos_runtime_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_features(wos_runtime_test PRIVATE cxx_std_23)
+  add_test(NAME wos_runtime_test COMMAND wos_runtime_test)
+
   wos_add_fiber_switch_test()
 endif ()

@@ -3,6 +3,10 @@ package io.github.nazatric.wos;
 import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -10,6 +14,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLControllerManager;
 
 import java.io.File;
 
@@ -31,10 +36,31 @@ import java.io.File;
  * notification or a dialog takes the system out of immersive mode).
  */
 public class MainActivity extends SDLActivity {
+    private boolean nativeBridgeReady;
+
+    private static native void nativeLooseKey(int keyCode, boolean down);
+    private static native void nativeLooseAxes(float lx, float ly, float rx, float ry, float lt,
+                                               float rt, float hx, float hy);
+    private static native void nativeLooseRelease();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
         enterImmersiveMode();
+        if (Build.VERSION.SDK_INT >= 26) {
+            for (View v : new View[] {mSurface, mLayout}) {
+                if (v != null) {
+                    v.setOnCapturedPointerListener(MainActivity::onCapturedPointer);
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        releaseLooseGamepad();
+        super.onPause();
     }
 
     @Override
@@ -42,6 +68,8 @@ public class MainActivity extends SDLActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             enterImmersiveMode();
+        } else {
+            releaseLooseGamepad();
         }
     }
 
@@ -61,13 +89,99 @@ public class MainActivity extends SDLActivity {
         File logs = Places.logs();
         try {
             super.loadLibraries();
+            nativeBridgeReady = true;
             SetupLog.log(logs, "native libraries loaded from %s (SDL as %s)",
                          getApplicationInfo().nativeLibraryDir, sdlLibraryName());
         } catch (Throwable failure) {
+            nativeBridgeReady = false;
             // SDL shows its own dialog; the log is for the player to send.
             SetupLog.log(logs, failure, "loading the native libraries failed: %s", failure.getMessage());
             SetupLog.snapshotLogcat(logs);
             throw failure;
+        }
+    }
+
+    private boolean isLooseGamepad(InputEvent e, int sources) {
+        return nativeBridgeReady && !mBrokenLibraries && (e.getSource() & sources) != 0
+                && !SDLControllerManager.isDeviceSDLJoystick(e.getDeviceId());
+    }
+
+    private void releaseLooseGamepad() {
+        if (!nativeBridgeReady || mBrokenLibraries) {
+            return;
+        }
+        try {
+            nativeLooseRelease();
+        } catch (UnsatisfiedLinkError ignored) {
+            nativeBridgeReady = false;
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        boolean pad = KeyEvent.isGamepadButton(e.getKeyCode())
+                || (e.getKeyCode() >= KeyEvent.KEYCODE_DPAD_UP
+                    && e.getKeyCode() <= KeyEvent.KEYCODE_DPAD_RIGHT);
+        if (pad && isLooseGamepad(e, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK)) {
+            if (e.getRepeatCount() == 0) {
+                try {
+                    nativeLooseKey(e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN);
+                } catch (UnsatisfiedLinkError ignored) {
+                    nativeBridgeReady = false;
+                }
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (isLooseGamepad(e, InputDevice.SOURCE_JOYSTICK)
+                && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            try {
+                nativeLooseAxes(
+                        e.getAxisValue(MotionEvent.AXIS_X),
+                        e.getAxisValue(MotionEvent.AXIS_Y),
+                        e.getAxisValue(MotionEvent.AXIS_Z),
+                        e.getAxisValue(MotionEvent.AXIS_RZ),
+                        Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                                 e.getAxisValue(MotionEvent.AXIS_BRAKE)),
+                        Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                                 e.getAxisValue(MotionEvent.AXIS_GAS)),
+                        e.getAxisValue(MotionEvent.AXIS_HAT_X),
+                        e.getAxisValue(MotionEvent.AXIS_HAT_Y));
+            } catch (UnsatisfiedLinkError ignored) {
+                nativeBridgeReady = false;
+            }
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(e);
+    }
+
+    private static boolean onCapturedPointer(View view, MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_HOVER_MOVE:
+                for (int h = 0; h < e.getHistorySize(); h++) {
+                    onNativeMouse(0, MotionEvent.ACTION_MOVE, e.getHistoricalX(h),
+                                  e.getHistoricalY(h), true);
+                }
+                onNativeMouse(0, MotionEvent.ACTION_MOVE, e.getX(), e.getY(), true);
+                return true;
+            case MotionEvent.ACTION_BUTTON_PRESS:
+                onNativeMouse(e.getButtonState(), MotionEvent.ACTION_DOWN, 0, 0, true);
+                return true;
+            case MotionEvent.ACTION_BUTTON_RELEASE:
+                onNativeMouse(e.getButtonState(), MotionEvent.ACTION_UP, 0, 0, true);
+                return true;
+            case MotionEvent.ACTION_SCROLL:
+                onNativeMouse(0, MotionEvent.ACTION_SCROLL,
+                              e.getAxisValue(MotionEvent.AXIS_HSCROLL),
+                              e.getAxisValue(MotionEvent.AXIS_VSCROLL), false);
+                return true;
+            default:
+                return true;
         }
     }
 

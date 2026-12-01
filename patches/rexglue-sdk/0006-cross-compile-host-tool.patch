@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0ca73b9f..4d13fd74 100644
+index 0ca73b9..4d13fd7 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -315,7 +315,11 @@ add_subdirectory(src/xam)
@@ -16,7 +16,7 @@ index 0ca73b9f..4d13fd74 100644
  include(cmake/rexglue_sdk.cmake)
  
 diff --git a/cmake/rexglue_project.cmake b/cmake/rexglue_project.cmake
-index 8bba6f69..fd6e26eb 100644
+index 8bba6f6..fd6e26e 100644
 --- a/cmake/rexglue_project.cmake
 +++ b/cmake/rexglue_project.cmake
 @@ -94,12 +94,23 @@ macro (rexglue_project name)

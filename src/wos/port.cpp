@@ -52,9 +52,56 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
   // The touch pad first in hid.drivers, then the SDK's SDL3 driver for USB and Bluetooth pads.
   // The input system serves a driver a connected code module registers before it looks for a
   // plugin of the same name, so "touch" never reaches a plugin lookup.
+#if defined(__ANDROID__)
   SetTitleDefault(settings, "hid.drivers", "touch,sdl3", true);
+#elif defined(_WIN32)
+  SetTitleDefault(settings, "hid.drivers", WOS_TOUCH_DEFAULT_ENABLED ? "touch,xinput,sdl3" : "xinput,sdl3", true);
+  SetTitleDefault(settings, "hid.mnk_mode", "true", false);
+  SetTitleDefault(settings, "hid.mnk_mouse", "true", false);
+#else
+  SetTitleDefault(settings, "hid.drivers", WOS_TOUCH_DEFAULT_ENABLED ? "touch,sdl3" : "sdl3", true);
+  SetTitleDefault(settings, "hid.mnk_mode", "true", false);
+  SetTitleDefault(settings, "hid.mnk_mouse", "true", false);
+#endif
   // Every pad, the touch pad included, feeds user 0: the game has one player.
   SetTitleDefault(settings, "hid.shared_pads", "true", false);
+
+  // Web of Shadows Xenos GPU & backend compatibility defaults (verified against ReXGlue v0.12.0).
+  SetTitleDefault(settings, "gpu.xenos.allow_invalid_fetch_constants", "true", false);
+  SetTitleDefault(settings, "gpu.xenos.readback_resolve", "none", false);
+  SetTitleDefault(settings, "gpu.xenos.readback_memexport", "false", false);
+  SetTitleDefault(settings, "gpu.xenos.clear_memory_page_state", "false", false);
+  SetTitleDefault(settings, "gpu.xenos.occlusion_query_enable", "true", false);
+  SetTitleDefault(settings, "gpu.xenos.execute_unclipped_draw_vs_on_cpu", "false", false);
+  SetTitleDefault(settings, "gpu.xenos.execute_unclipped_draw_vs_on_cpu_with_scissor", "false", false);
+  SetTitleDefault(settings, "gpu.xenos.primitive_processor_cache_min_indices", "4096", false);
+  SetTitleDefault(settings, "gpu.xenos.native_2x_msaa", "false", false);
+  SetTitleDefault(settings, "gpu.xenos.async_shader_compilation", "true", false);
+  SetTitleDefault(settings, "gpu.xenos.store_shaders", "true", false);
+  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft_lifetime", "15", false);
+#if defined(__ANDROID__)
+  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft", "512", false);
+  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_hard", "1024", false);
+  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_render_to_texture", "48", false);
+  // Mobile tile GPUs (Arm Mali / Adreno without FSI): force FBO render targets and avoid CPU readbacks.
+  SetTitleDefault(settings, "gpu.vulkan.render_target_path", "fbo", false);
+  SetTitleDefault(settings, "gpu.vulkan.readback_resolve", "false", false);
+  SetTitleDefault(settings, "gpu.vulkan.readback_memexport", "false", false);
+  SetTitleDefault(settings, "gpu.vulkan.submit_on_primary_buffer_end", "true", false);
+  SetTitleDefault(settings, "gpu.vulkan.async_skip_incomplete_frames", "true", false);
+#else
+  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft", "768", false);
+  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_hard", "1280", false);
+  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_render_to_texture", "64", false);
+#endif
+#if defined(_WIN32)
+  SetTitleDefault(settings, "gpu.d3d12.render_target_path", "rov", false);
+  SetTitleDefault(settings, "gpu.d3d12.readback_resolve", "false", false);
+  SetTitleDefault(settings, "gpu.d3d12.readback_memexport", "false", false);
+  SetTitleDefault(settings, "gpu.d3d12.use_fuzzy_alpha_epsilon", "true", false);
+  SetTitleDefault(settings, "gpu.d3d12.submit_on_primary_buffer_end", "true", false);
+  SetTitleDefault(settings, "gpu.d3d12.allow_tearing", "true", false);
+#endif
 
   // Paths reach the settings as UTF-8 text, whatever the native encoding is.
   if (!paths_.app_root.empty()) {

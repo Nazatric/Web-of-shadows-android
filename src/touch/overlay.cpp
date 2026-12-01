@@ -10,6 +10,8 @@
 #include <rex/settings_registry.h>
 #include <rex/setting.h>
 
+#include "hooks/game_state.h"
+#include "hooks/game_state_model.h"
 #include "touch/atlas.h"
 #include "touch/controls.h"
 #include "touch/layout.h"
@@ -112,7 +114,11 @@ bool DrawSpriteControl(ImDrawList& dl, const Atlas& atlas, const DrawItem& item,
     return true;
   }
   if (const sprites::Sprite* glyph = atlas.Find(sprites::GlyphFor(c.label))) {
-    DrawSprite(dl, atlas, *glyph, item.x, item.y, height * 0.56f, glyph_tint);
+    const float shape_w = height * static_cast<float>(shape->w) / static_cast<float>(shape->h);
+    const float max_glyph_h_for_w =
+        shape_w * 0.60f * static_cast<float>(glyph->h) / static_cast<float>(glyph->w);
+    const float glyph_h = std::min(height * 0.56f, max_glyph_h_for_w);
+    DrawSprite(dl, atlas, *glyph, item.x, item.y, glyph_h, glyph_tint);
   } else {
     DrawLabel(dl, c.label.c_str(), center, font_size, white);
   }
@@ -163,6 +169,13 @@ bool TouchOverlay::Draw(ImGuiIO& io) {
     controls_.SetLayout(layout);
   }
 
+  wos::hooks::RefreshProcessGameState();
+  const bool edit_mode = settings.edit_mode.Get();
+  const wos::hooks::GameUiMode observed_mode = wos::hooks::CurrentGameUiMode();
+  const wos::hooks::GameUiMode effective_mode =
+      (edit_mode || !settings.auto_hide.Get()) ? wos::hooks::GameUiMode::kGameplay : observed_mode;
+  controls_.SetUiContext(effective_mode, wos::hooks::CurrentGuestSnapshot());
+
   // The controls are laid out and hit-tested in the window's physical pixels, the space the
   // touch events arrive in. Keep the control state's size in step with the window on every frame
   // rather than only on a resize event: the size is 0x0 until the first resize arrives, and on
@@ -197,12 +210,16 @@ bool TouchOverlay::Draw(ImGuiIO& io) {
                   static_cast<int>(list.width), static_cast<int>(list.height),
                   static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y), sx);
     }
-    DrawControls(io, logical);
+    if (logical.ui_mode == wos::hooks::GameUiMode::kGameplay) {
+      DrawControls(io, logical);
+    } else {
+      DrawContextUi(io, logical);
+    }
     DrawHandle(io, logical);
     if (toolbar_open_) {
       DrawToolbar(logical);
     }
-    if (settings.edit_mode.Get()) {
+    if (edit_mode) {
       DrawEditor(io, logical);
     }
   } else if (toolbar_open_) {
@@ -242,6 +259,70 @@ void TouchOverlay::DrawControls(ImGuiIO& io, const DrawList& list) {
         DrawLabel(dl, c.label.c_str(), center, font_size, WithAlpha(IM_COL32(0, 0, 0, 255), alpha));
       }
     }
+  }
+}
+
+void TouchOverlay::DrawContextUi(ImGuiIO& io, const DrawList& list) {
+  ImDrawList& dl = *ImGui::GetForegroundDrawList();
+  const float w = list.width;
+  const float h = list.height;
+  const float font_size = ImGui::GetFontSize() * 1.05f;
+  const bool sprites_ok = atlas_.Ensure();
+
+  if (list.ui_mode == wos::hooks::GameUiMode::kStartScreen && list.start_ripple_active) {
+    const float t = 1.0f - list.start_ripple_alpha;
+    const float radius = (24.0f + 92.0f * t) * std::max(1.0f, io.DisplayFramebufferScale.x * 0.5f);
+    const ImVec2 center(list.start_ripple_nx * w, list.start_ripple_ny * h);
+    dl.AddCircle(center, radius, WithAlpha(IM_COL32(255, 255, 255, 255), list.start_ripple_alpha * 0.85f),
+                 0, 3.0f);
+  }
+
+  float hud_alpha = std::clamp(list.opacity, 0.35f, 0.95f);
+  if (list.ui_mode == wos::hooks::GameUiMode::kCutscene) {
+    if (!list.cutscene_hud_visible) {
+      return;
+    }
+    hud_alpha *= list.cutscene_hud_alpha;
+  }
+
+  ImFont* font = ImGui::GetFont();
+  for (const UiPill& pill : list.ui_pills) {
+    const float cx = pill.nx * w;
+    const float cy = pill.ny * h;
+    const float pw = std::max(84.0f, pill.nw * w);
+    const float ph = std::max(36.0f, pill.nh * h);
+    const float rounding = ph * 0.5f;
+    const ImVec2 p0(cx - pw * 0.5f, cy - ph * 0.5f);
+    const ImVec2 p1(cx + pw * 0.5f, cy + ph * 0.5f);
+
+    const float fill_a = pill.pressed ? 0.82f : 0.55f * hud_alpha;
+    const ImU32 fill_col =
+        pill.pressed ? IM_COL32(90, 165, 255, static_cast<int>(fill_a * 255.0f))
+                     : IM_COL32(18, 24, 34, static_cast<int>(fill_a * 255.0f));
+    const ImU32 border_col = IM_COL32(235, 244, 255, static_cast<int>(hud_alpha * 220.0f));
+    dl.AddRectFilled(p0, p1, fill_col, rounding);
+    dl.AddRect(p0, p1, border_col, rounding, 0, 2.0f);
+
+    const float icon_size = ph * 0.58f;
+    const sprites::Sprite* icon = sprites_ok ? atlas_.Find(pill.icon) : nullptr;
+    const ImVec2 text_size = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, pill.label.c_str());
+    const float gap = icon ? icon_size * 0.35f : 0.0f;
+    const float total_w = (icon ? icon_size : 0.0f) + gap + text_size.x;
+    const float start_x = cx - total_w * 0.5f;
+    if (icon) {
+      DrawSprite(dl, atlas_, *icon, start_x + icon_size * 0.5f, cy, icon_size,
+                 WithAlpha(kControlColor, std::min(1.0f, hud_alpha + 0.15f)));
+    }
+    const ImVec2 text_pos(start_x + (icon ? icon_size + gap : 0.0f), cy - text_size.y * 0.5f);
+    dl.AddText(font, font_size, text_pos,
+               IM_COL32(255, 255, 255, static_cast<int>(std::min(1.0f, hud_alpha + 0.15f) * 255.0f)),
+               pill.label.c_str());
+  }
+
+  if (list.ui_mode == wos::hooks::GameUiMode::kMenu) {
+    DrawLabel(dl, "Tap menu item to select  |  Swipe anywhere to scroll",
+              ImVec2(w * 0.50f, h * 0.945f), font_size * 0.9f,
+              WithAlpha(IM_COL32(235, 240, 250, 255), hud_alpha * 0.85f));
   }
 }
 
@@ -325,6 +406,22 @@ void TouchOverlay::DrawToolbar(const DrawList& list) {
   bool enabled = settings.enabled.Get();
   if (ImGui::Checkbox("Show controls", &enabled)) {
     (void)settings.enabled.Set(enabled);
+  }
+  bool auto_hide = settings.auto_hide.Get();
+  if (ImGui::Checkbox("Adapt to game state (Auto)", &auto_hide)) {
+    (void)settings.auto_hide.Set(auto_hide);
+  }
+  ImGui::TextDisabled("Game state: %s", wos::hooks::GameUiModeName(wos::hooks::CurrentGameUiMode()));
+  if (auto letterbox_res = REX_SETTINGS().Find("gpu.xenos.present_letterbox"); letterbox_res) {
+    bool stretch_fullscreen = (*letterbox_res)->GetText() != "true";
+    if (ImGui::Checkbox("Fill landscape screen (stretch)", &stretch_fullscreen)) {
+      if (auto wr = REX_SETTINGS().SetText("gpu.xenos.present_letterbox",
+                                           stretch_fullscreen ? "false" : "true");
+          !wr) {
+        REXLOG_WARN("touch: could not update gpu.xenos.present_letterbox: {}",
+                    wr.error().message);
+      }
+    }
   }
   float opacity = static_cast<float>(settings.opacity.Get());
   if (ImGui::SliderFloat("Opacity", &opacity, 0.05f, 1.0f, "%.2f")) {

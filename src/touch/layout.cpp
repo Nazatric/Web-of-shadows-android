@@ -8,10 +8,13 @@ namespace wos::touch {
 
 namespace {
 
-// Kenney sprite names (third_party/kenney-mobile-controls). The overlay adds the "_highlight" twin
-// for the pressed state and a glyph for the label; the layout JSON may name any other sprite.
+// Kenney sprite names (third_party/kenney-mobile-controls Style G translucent glass). The overlay
+// adds the "_highlight" twin for the pressed state and an action icon for the label; the layout
+// JSON may name any other sprite.
 constexpr const char* kCircle = "button_circle";
 constexpr const char* kPill = "button_circle_wide";
+constexpr const char* kBean = "button_bean";
+constexpr const char* kHex = "button_hexagon";
 constexpr const char* kStickPad = "joystick_circle_pad_d";
 
 Control Button(const char* id, const char* label, uint16_t button, float x, float y, float radius,
@@ -47,12 +50,12 @@ Control Stick(const char* id, const char* label, ControlKind kind, float x, floa
   return c;
 }
 
-constexpr float kFace = 0.044f;      // face buttons
-constexpr float kShoulder = 0.030f;  // shoulders
-constexpr float kTrigger = 0.034f;   // triggers, drawn as pills
-constexpr float kSystem = 0.026f;    // start, back, camera
-constexpr float kStick = 0.105f;     // movement stick
-constexpr float kDPad = 0.038f;      // D-pad elements
+constexpr float kFace = 0.046f;      // face combat buttons
+constexpr float kShoulder = 0.036f;  // shoulders & triggers
+constexpr float kTrigger = 0.042f;   // primary swing pill
+constexpr float kSystem = 0.030f;    // cam / map / pause pills
+constexpr float kStick = 0.115f;     // movement stick
+constexpr float kDPad = 0.035f;      // D-pad elements
 
 template <typename T>
 T Clamp(T value, T lo, T hi) {
@@ -89,30 +92,30 @@ Control* Layout::Find(std::string_view id) {
 // the thumb rocks left to, system buttons along the top edge, the D-pad above the stick.
 Layout DefaultLayout() {
   Layout layout;
-  Control camera = Stick("rstick", "R", ControlKind::kRightStick, 0.62f, 0.78f, 0.080f, kStickPad);
+  Control camera = Stick("rstick", "R", ControlKind::kRightStick, 0.58f, 0.75f, 0.085f, kStickPad);
   // The camera is a drag anywhere on the right half that is not a button: the pad appears under
   // the finger. Buttons win over the zone, so the cluster needs no gap around it.
   camera.floating = true;
-  camera.zone = Zone{0.50f, 0.20f, 1.0f, 1.0f};
+  camera.zone = Zone{0.46f, 0.16f, 1.0f, 1.0f};
   layout.controls = {
-      Stick("lstick", "L", ControlKind::kLeftStick, 0.155f, 0.745f, kStick, kStickPad),
-      Button("l3", "SUIT", kLeftThumb, 0.285f, 0.80f, 0.032f),
-      Button("dpup", "UP", kDPadUp, 0.160f, 0.415f, kDPad, "dpad_element_north"),
-      Button("dpdown", "DOWN", kDPadDown, 0.160f, 0.525f, kDPad, "dpad_element_south"),
-      Button("dpleft", "LEFT", kDPadLeft, 0.135f, 0.470f, kDPad, "dpad_element_west"),
-      Button("dpright", "RIGHT", kDPadRight, 0.185f, 0.470f, kDPad, "dpad_element_east"),
-      Trigger("rt", "RT", ControlKind::kRightTrigger, 0.885f, 0.410f, kTrigger),
-      Trigger("lt", "LT", ControlKind::kLeftTrigger, 0.752f, 0.560f, kTrigger),
-      Button("lb", "LB", kLeftShoulder, 0.752f, 0.440f, kShoulder),
-      Button("rb", "RB", kRightShoulder, 0.752f, 0.680f, kShoulder),
-      Button("y", "Y", kY, 0.885f, 0.540f, kFace),
-      Button("x", "X", kX, 0.832f, 0.672f, kFace),
-      Button("b", "B", kB, 0.938f, 0.672f, kFace),
-      Button("a", "A", kA, 0.885f, 0.805f, kFace),
+      Stick("lstick", "L", ControlKind::kLeftStick, 0.145f, 0.735f, kStick, kStickPad),
+      Button("l3", "SUIT", kLeftThumb, 0.295f, 0.805f, 0.038f, kHex),
+      Button("dpup", "UP", kDPadUp, 0.145f, 0.355f, kDPad, "dpad_element_north"),
+      Button("dpdown", "DOWN", kDPadDown, 0.145f, 0.475f, kDPad, "dpad_element_south"),
+      Button("dpleft", "LEFT", kDPadLeft, 0.118f, 0.415f, kDPad, "dpad_element_west"),
+      Button("dpright", "RIGHT", kDPadRight, 0.172f, 0.415f, kDPad, "dpad_element_east"),
+      Trigger("rt", "SWING", ControlKind::kRightTrigger, 0.875f, 0.388f, kTrigger),
+      Trigger("lt", "SENSE", ControlKind::kLeftTrigger, 0.708f, 0.585f, kShoulder),
+      Button("lb", "SPRINT", kLeftShoulder, 0.715f, 0.455f, kShoulder),
+      Button("rb", "DODGE", kRightShoulder, 0.715f, 0.715f, kShoulder),
+      Button("y", "STRIKE", kY, 0.875f, 0.545f, kFace),
+      Button("x", "ATTACK", kX, 0.802f, 0.675f, 0.048f),
+      Button("b", "WEB", kB, 0.940f, 0.675f, kFace),
+      Button("a", "JUMP", kA, 0.875f, 0.815f, 0.050f),
       camera,
-      Button("r3", "CAM", kRightThumb, 0.845f, 0.095f, kSystem),
-      Button("back", "BACK", kBack, 0.900f, 0.095f, kSystem),
-      Button("start", "START", kStart, 0.955f, 0.095f, kSystem),
+      Button("r3", "CAM", kRightThumb, 0.805f, 0.090f, 0.028f, kBean),
+      Button("back", "MAP", kBack, 0.875f, 0.090f, kSystem, kBean),
+      Button("start", "PAUSE", kStart, 0.942f, 0.090f, kSystem, kBean),
   };
   return layout;
 }

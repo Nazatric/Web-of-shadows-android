@@ -3,6 +3,7 @@
 #include <rex/logging/log_category.h>
 
 #include "touch/controls.h"
+#include "wos/loose_gamepad.h"
 
 namespace wos::touch {
 
@@ -36,6 +37,7 @@ void TouchListener::OnUIEvent(const rex::ui::UIEvent& event) {
     case Type::kMinimized:
     case Type::kClosing:
       controls_.ReleaseAll();
+      wos::hid_bridge::LooseGamepad().ReleaseAll();
       break;
     default:
       break;
@@ -54,6 +56,7 @@ void TouchListener::OnInputEvent(rex::InputEvent& event) {
       break;
     case rex::InputEvent::Type::kFocusLost:
       controls_.ReleaseAll();
+      wos::hid_bridge::LooseGamepad().ReleaseAll();
       break;
     default:
       break;

@@ -1,5 +1,5 @@
 diff --git a/src/base/library_name.cpp b/src/base/library_name.cpp
-index e02a0b51..57c6405f 100644
+index e02a0b5..57c6405 100644
 --- a/src/base/library_name.cpp
 +++ b/src/base/library_name.cpp
 @@ -64,6 +64,11 @@ bool DynamicLibrary::LoadNamed(std::string_view name, SymbolResolution mode) {

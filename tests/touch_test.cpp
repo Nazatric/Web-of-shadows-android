@@ -94,12 +94,13 @@ void TestLayout() {
     }
   }
   Check(sprites::ShapeFor(*layout.Find("dpleft")) == "dpad_element_west", "D-pad left is the west arrow");
-  Check(sprites::GlyphFor("rt") == "icon_arrow_curved" && sprites::GlyphFor("A") == "icon_button_a",
-        "glyphs by label, whatever the case");
+  Check(sprites::GlyphFor("rt") == "icon_wos_swing" && sprites::GlyphFor("SWING") == "icon_wos_swing" &&
+            sprites::GlyphFor("ATTACK") == "icon_wos_melee" && sprites::GlyphFor("A") == "icon_button_a",
+        "glyphs by action label or legacy label, whatever the case");
   Check(sprites::GlyphColor("A") == 0x6CCB5F && sprites::GlyphColor("B") == 0xEB5345 &&
             sprites::GlyphColor("X") == 0x4A8DF0 && sprites::GlyphColor("Y") == 0xF2C33C,
         "face button glyph colours");
-  Check(sprites::GlyphColor("RT") == 0xFFFFFF && sprites::GlyphFor("nothing") == "", "unknown labels");
+  Check(sprites::GlyphColor("SWING") == 0xFFFFFF && sprites::GlyphFor("nothing") == "", "unknown labels");
   Check(sprites::Find("no_such_sprite") == nullptr, "unknown sprite");
   Check(!sprites::All().empty() && sprites::kAtlasWidth > 0 && sprites::kAtlasHeight > 0, "atlas table");
 
@@ -277,12 +278,104 @@ void TestState() {
   CheckNear(list.items.front().radius, lstick.radius * m, 1e-3, "snapshot radius in pixels");
 }
 
+void TestContextUiModes() {
+  using namespace wos::touch;
+  using namespace wos::hooks;
+
+  ControlState state;
+  state.SetLayout(DefaultLayout());
+  const float w = 2400.0f;
+  const float h = 1080.0f;
+  state.SetWindowSize(w, h);
+
+  // 1. Start Screen: tapping anywhere (outside handle) pulses Start.
+  GuestSnapshot start_snap{};
+  start_snap.memory_ready = true;
+  start_snap.start_screen_visible = true;
+  state.SetUiContext(GameUiMode::kStartScreen, start_snap, 1000);
+  Check(state.SnapshotAt(1000).ui_pills.size() == 1, "start screen exposes prompt pill");
+
+  // Top-left toolbar handle corner is ignored by Start Screen.
+  state.PointerDown(1, 0.02f * w, 0.02f * h, 1010);
+  state.PointerUp(1, 1030);
+  Check(state.ReadAt(1035).buttons == 0, "toolbar handle corner does not fire Start");
+
+  // Tapping on "PRESS START" region fires Start pulse and shows tap ripple.
+  state.PointerDown(2, 0.30f * w, 0.60f * h, 1100);
+  state.PointerUp(2, 1120);
+  Check(state.ReadAt(1130).buttons == kStart, "start screen tap pulses kStart");
+  Check(state.SnapshotAt(1150).start_ripple_active, "start screen shows tap ripple");
+  Check(state.ReadAt(1300).buttons == 0, "kStart pulse auto-releases");
+
+  // 2. Menu mode: tapping a menu item steps D-pad and confirms, swiping scrolls without confirming.
+  GuestSnapshot menu_snap{};
+  menu_snap.memory_ready = true;
+  menu_snap.main_menu_visible = true;
+  menu_snap.main_menu_subpage = 0;
+  menu_snap.main_menu_item_count = 5;
+  menu_snap.main_menu_selected = 0;
+  state.SetUiContext(GameUiMode::kMenu, menu_snap, 2000);
+  const auto menu_pills = state.SnapshotAt(2000).ui_pills;
+  Check(menu_pills.size() == 4, "menu exposes Back, Confirm, < Tab, Tab > pills");
+
+  // Tap Back pill -> kB.
+  for (const UiPill& p : menu_pills) {
+    if (p.id == "ui_menu_back") {
+      state.PointerDown(3, p.nx * w, p.ny * h, 2010);
+      Check((state.ReadAt(2015).buttons & kB) != 0, "holding menu Back pill asserts kB");
+      state.PointerUp(3, 2020);
+      Check((state.ReadAt(2040).buttons & kB) != 0, "quick tap on Back retains short pulse");
+      Check(state.ReadAt(2200).buttons == 0, "Back pulse clears cleanly");
+    }
+  }
+
+  // Tap 4th menu option row (y ~ 0.72) from selected=0 -> steps down 3 times then kA.
+  state.PointerDown(4, 0.30f * w, 0.72f * h, 2300);
+  state.PointerUp(4, 2310);
+  Check(state.ReadAt(2320).buttons == kDPadDown, "menu tap step 1 sends DPadDown");
+  Check(state.ReadAt(2360).buttons == 0, "menu tap release gap between steps");
+  Check(state.ReadAt(2395).buttons == kDPadDown, "menu tap step 2 sends DPadDown");
+  Check(state.ReadAt(2600).buttons == kA, "menu tap ends with kA confirm");
+  Check(state.ReadAt(2750).buttons == 0, "menu tap sequence completes cleanly");
+
+  // Swipe up in menu -> queues DPadUp without kA confirm.
+  state.PointerDown(5, 0.45f * w, 0.70f * h, 2800);
+  state.PointerMove(5, 0.45f * w, 0.50f * h, 2820);
+  state.PointerUp(5, 2830);
+  Check(state.ReadAt(2835).buttons == kDPadUp, "menu swipe emits directional step");
+  Check(state.ReadAt(3000).buttons == 0, "menu swipe does not confirm on lift");
+
+  // 3. Cutscene mode: hidden initially, first tap reveals Skip/Pause, second tap skips.
+  GuestSnapshot cs_snap{};
+  cs_snap.memory_ready = true;
+  cs_snap.cutscene_active_byte = 1;
+  state.SetUiContext(GameUiMode::kCutscene, cs_snap, 4000);
+  Check(!state.SnapshotAt(4000).cutscene_hud_visible, "cutscene HUD starts hidden");
+
+  // First tap reveals HUD without pressing Start.
+  state.PointerDown(6, 0.50f * w, 0.50f * h, 4100);
+  state.PointerUp(6, 4120);
+  Check(state.ReadAt(4130).buttons == 0, "first cutscene tap reveals controls instead of skipping");
+  const DrawList cs_list = state.SnapshotAt(4150);
+  Check(cs_list.cutscene_hud_visible && cs_list.ui_pills.size() == 1, "Skip/Pause pill visible");
+
+  // Second tap on Skip pill pulses kStart.
+  const UiPill& skip = cs_list.ui_pills.front();
+  state.PointerDown(7, skip.nx * w, skip.ny * h, 4200);
+  state.PointerUp(7, 4220);
+  Check(state.ReadAt(4240).buttons == kStart, "tapping revealed Skip pill pulses kStart");
+
+  // Auto-hides after kCutsceneRevealMs (3500ms).
+  Check(!state.SnapshotAt(8000).cutscene_hud_visible, "cutscene HUD auto-hides after timeout");
+}
+
 }  // namespace
 
 int main() {
   TestJson();
   TestLayout();
   TestState();
+  TestContextUiModes();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return EXIT_FAILURE;

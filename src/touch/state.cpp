@@ -1,7 +1,9 @@
 #include "touch/state.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 
 #include "touch/controls.h"
 #include "touch/layout.h"
@@ -13,6 +15,14 @@ namespace {
 // Index into the two-element stick table, not the ControlKind value.
 constexpr int kLeftStick = 0;
 constexpr int kRightStick = 1;
+
+constexpr int64_t kTapConfirmMinPulseMs = 70;
+constexpr int64_t kStartPulseMs = 120;
+constexpr int64_t kMenuStepHoldMs = 45;
+constexpr int64_t kMenuStepGapMs = 35;
+constexpr int64_t kMenuConfirmHoldMs = 70;
+constexpr int64_t kStartRippleDurationMs = 320;
+constexpr size_t kMaxQueuedPulses = 24;
 
 int StickIndex(const Control& c) {
   return c.kind == ControlKind::kLeftStick ? kLeftStick : kRightStick;
@@ -28,16 +38,60 @@ float ClampedToZone(float value, float lo, float hi, float center) {
   return std::clamp(value, lo, hi);
 }
 
+// Keep the top-left "..." toolbar handle unobstructed by context UI taps.
+bool IsInToolbarHandleZone(float nx, float ny) {
+  return nx < 0.09f && ny < 0.14f;
+}
+
+bool PillContains(const UiPill& p, float nx, float ny) {
+  const float pad_x = std::max(0.01f, p.nw * 0.55f);
+  const float pad_y = std::max(0.015f, p.nh * 0.65f);
+  return std::fabs(nx - p.nx) <= pad_x && std::fabs(ny - p.ny) <= pad_y;
+}
+
 }  // namespace
+
+int64_t ControlState::NowMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+void ControlState::ClearActiveTouchesLocked() {
+  active_.clear();
+  ui_active_.clear();
+  presses_.clear();
+  stick_by_control_.clear();
+  sticks_ = {};
+}
+
+void ControlState::PumpPulsesLocked(int64_t now_ms) const {
+  while (!pulses_.empty() && now_ms >= pulse_end_ms_) {
+    pulses_.pop_front();
+    if (!pulses_.empty()) {
+      pulse_end_ms_ += pulses_.front().duration_ms;
+    } else {
+      pulse_end_ms_ = 0;
+    }
+  }
+}
+
+void ControlState::QueuePulseLocked(uint16_t button, int64_t duration_ms, int64_t now_ms) {
+  PumpPulsesLocked(now_ms);
+  if (pulses_.size() >= kMaxQueuedPulses) {
+    return;
+  }
+  const bool was_empty = pulses_.empty();
+  pulses_.push_back(TimedPulse{button, std::max<int64_t>(1, duration_ms)});
+  if (was_empty) {
+    pulse_end_ms_ = now_ms + pulses_.front().duration_ms;
+  }
+}
 
 void ControlState::SetLayout(const Layout& layout) {
   std::lock_guard lock(mutex_);
   layout_ = layout;
   // Positions changed under the fingers: start over rather than keep stale pointers.
-  active_.clear();
-  presses_.clear();
-  stick_by_control_.clear();
-  sticks_ = {};
+  ClearActiveTouchesLocked();
 }
 
 Layout ControlState::GetLayout() const {
@@ -49,11 +103,104 @@ void ControlState::SetEnabled(bool enabled) {
   std::lock_guard lock(mutex_);
   enabled_ = enabled;
   if (!enabled_) {
-    active_.clear();
-    presses_.clear();
-    stick_by_control_.clear();
-    sticks_ = {};
+    ClearActiveTouchesLocked();
+    pulses_.clear();
+    pulse_end_ms_ = 0;
   }
+}
+
+void ControlState::SetUiContext(wos::hooks::GameUiMode mode,
+                                const wos::hooks::GuestSnapshot& snapshot, int64_t now_ms) {
+  std::lock_guard lock(mutex_);
+  guest_snapshot_ = snapshot;
+  if (mode != ui_mode_) {
+    ui_mode_ = mode;
+    ClearActiveTouchesLocked();
+    if (mode != wos::hooks::GameUiMode::kCutscene) {
+      cutscene_controls_until_ms_ = 0;
+    }
+    if (mode != wos::hooks::GameUiMode::kStartScreen) {
+      start_ripple_until_ms_ = 0;
+    }
+    // Discard stale D-pad navigation queues if we left menu/start mode.
+    if (mode == wos::hooks::GameUiMode::kGameplay || mode == wos::hooks::GameUiMode::kCutscene) {
+      PumpPulsesLocked(now_ms);
+    }
+  }
+}
+
+wos::hooks::GameUiMode ControlState::UiMode() const {
+  std::lock_guard lock(mutex_);
+  return ui_mode_;
+}
+
+void ControlState::PulseButton(uint16_t button, int64_t duration_ms, int64_t now_ms) {
+  std::lock_guard lock(mutex_);
+  if (!enabled_ || button == 0) {
+    return;
+  }
+  QueuePulseLocked(button, duration_ms, now_ms);
+}
+
+void ControlState::QueueMenuAction(const wos::hooks::MenuTapAction& action, int64_t now_ms) {
+  std::lock_guard lock(mutex_);
+  if (!enabled_) {
+    return;
+  }
+  // Replace any in-flight navigation queue with the latest tap target so rapid taps feel snappy.
+  pulses_.clear();
+  pulse_end_ms_ = 0;
+  const int steps = std::clamp(std::abs(action.dpad_steps), 0, 8);
+  const uint16_t dir = action.dpad_steps >= 0 ? kDPadDown : kDPadUp;
+  for (int i = 0; i < steps; ++i) {
+    QueuePulseLocked(dir, kMenuStepHoldMs, now_ms);
+    QueuePulseLocked(0, kMenuStepGapMs, now_ms);
+  }
+  if (action.send_confirm) {
+    QueuePulseLocked(kA, kMenuConfirmHoldMs, now_ms);
+  }
+}
+
+std::vector<UiPill> ControlState::BuildUiPillsLocked(int64_t now_ms) const {
+  std::vector<UiPill> pills;
+  auto add = [&](const char* id, const char* label, const char* icon, uint16_t button, float nx,
+                 float ny, float nw, float nh) {
+    UiPill p;
+    p.id = id;
+    p.label = label;
+    p.icon = icon;
+    p.button = button;
+    p.nx = nx;
+    p.ny = ny;
+    p.nw = nw;
+    p.nh = nh;
+    p.pressed = presses_.count(id) != 0;
+    pills.push_back(std::move(p));
+  };
+
+  switch (ui_mode_) {
+    case wos::hooks::GameUiMode::kStartScreen:
+      add("ui_start_prompt", "Tap anywhere to Start", "icon_game_start", kStart, 0.50f, 0.86f,
+          0.34f, 0.085f);
+      break;
+    case wos::hooks::GameUiMode::kMenu:
+      add("ui_menu_tab_prev", "< Tab", "icon_button_l", kLeftShoulder, 0.22f, 0.085f, 0.13f,
+          0.075f);
+      add("ui_menu_tab_next", "Tab >", "icon_button_r", kRightShoulder, 0.37f, 0.085f, 0.13f,
+          0.075f);
+      add("ui_menu_back", "Back", "icon_back", kB, 0.80f, 0.085f, 0.14f, 0.075f);
+      add("ui_menu_confirm", "Confirm", "icon_checkmark", kA, 0.92f, 0.90f, 0.13f, 0.085f);
+      break;
+    case wos::hooks::GameUiMode::kCutscene:
+      if (now_ms < cutscene_controls_until_ms_) {
+        add("ui_cutscene_skip", "Skip / Pause", "icon_skip", kStart, 0.89f, 0.085f, 0.18f, 0.080f);
+      }
+      break;
+    case wos::hooks::GameUiMode::kUnknown:
+    case wos::hooks::GameUiMode::kGameplay:
+      break;
+  }
+  return pills;
 }
 
 float ControlState::HitRadius(const Control& c) const {
@@ -95,17 +242,45 @@ void ControlState::SetWindowSize(float width, float height) {
   width_ = width;
   height_ = height;
   // The controls moved under the fingers in pixel terms: start over.
-  active_.clear();
-  presses_.clear();
-  stick_by_control_.clear();
-  sticks_ = {};
+  ClearActiveTouchesLocked();
 }
 
-void ControlState::PointerDown(uint32_t pointer_id, float x, float y) {
+void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t now_ms) {
   std::lock_guard lock(mutex_);
   if (!enabled_ || pointer_id == UINT32_MAX || width_ <= 0.0f || height_ <= 0.0f) {
     return;
   }
+
+  if (ui_mode_ != wos::hooks::GameUiMode::kGameplay) {
+    ui_active_.erase(pointer_id);
+    const float nx = std::clamp(x / width_, 0.0f, 1.0f);
+    const float ny = std::clamp(y / height_, 0.0f, 1.0f);
+    UiPointer ptr;
+    ptr.down_x = x;
+    ptr.down_y = y;
+    ptr.last_step_x = x;
+    ptr.last_step_y = y;
+    ptr.in_handle = IsInToolbarHandleZone(nx, ny);
+    if (!ptr.in_handle) {
+      const auto pills = BuildUiPillsLocked(now_ms);
+      for (const UiPill& p : pills) {
+        if (PillContains(p, nx, ny)) {
+          ptr.pill_id = p.id;
+          ptr.pill_button = p.button;
+          ++presses_[p.id];
+          break;
+        }
+      }
+      if (ui_mode_ == wos::hooks::GameUiMode::kCutscene && ptr.pill_id.empty()) {
+        // First tap reveals cutscene controls without immediately skipping.
+        cutscene_controls_until_ms_ = now_ms + kCutsceneRevealMs;
+        ptr.pill_id = "cutscene_reveal";
+      }
+    }
+    ui_active_.emplace(pointer_id, std::move(ptr));
+    return;
+  }
+
   active_.erase(pointer_id);
   const Control* hit = HitTest(x, y);
   if (!hit) {
@@ -136,8 +311,33 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y) {
   }
 }
 
-void ControlState::PointerMove(uint32_t pointer_id, float x, float y) {
+void ControlState::PointerMove(uint32_t pointer_id, float x, float y, int64_t now_ms) {
   std::lock_guard lock(mutex_);
+  if (ui_mode_ == wos::hooks::GameUiMode::kMenu) {
+    const auto uit = ui_active_.find(pointer_id);
+    if (uit == ui_active_.end() || uit->second.in_handle || !uit->second.pill_id.empty()) {
+      return;
+    }
+    UiPointer& ptr = uit->second;
+    const float threshold = std::max(28.0f, 0.055f * std::min(width_, height_));
+    const float dx = x - ptr.last_step_x;
+    const float dy = y - ptr.last_step_y;
+    if (std::fabs(dx) >= threshold || std::fabs(dy) >= threshold) {
+      ptr.swiped = true;
+      uint16_t dir = 0;
+      if (std::fabs(dy) >= std::fabs(dx)) {
+        dir = dy > 0.0f ? kDPadDown : kDPadUp;
+      } else {
+        dir = dx > 0.0f ? kDPadRight : kDPadLeft;
+      }
+      QueuePulseLocked(dir, kMenuStepHoldMs, now_ms);
+      QueuePulseLocked(0, kMenuStepGapMs, now_ms);
+      ptr.last_step_x = x;
+      ptr.last_step_y = y;
+    }
+    return;
+  }
+
   const auto it = active_.find(pointer_id);
   if (it == active_.end() || !it->second.stick) {
     return;
@@ -158,8 +358,61 @@ void ControlState::PointerMove(uint32_t pointer_id, float x, float y) {
   sticks_[static_cast<size_t>(index)] = {dx, dy};
 }
 
-void ControlState::PointerUp(uint32_t pointer_id) {
+void ControlState::PointerUp(uint32_t pointer_id, int64_t now_ms) {
   std::lock_guard lock(mutex_);
+  if (const auto uit = ui_active_.find(pointer_id); uit != ui_active_.end()) {
+    const UiPointer ptr = uit->second;
+    ui_active_.erase(uit);
+    if (!ptr.pill_id.empty()) {
+      auto p = presses_.find(ptr.pill_id);
+      if (p != presses_.end() && --p->second <= 0) {
+        presses_.erase(p);
+      }
+      if (ptr.pill_button != 0) {
+        // Quick taps on UI pills still pulse long enough for 30/60 Hz polling.
+        QueuePulseLocked(ptr.pill_button,
+                         ptr.pill_button == kStart ? kStartPulseMs : kTapConfirmMinPulseMs,
+                         now_ms);
+        if (ui_mode_ == wos::hooks::GameUiMode::kCutscene) {
+          cutscene_controls_until_ms_ = now_ms + kCutsceneRevealMs;
+        }
+      }
+      if (ui_mode_ == wos::hooks::GameUiMode::kStartScreen && width_ > 0.0f && height_ > 0.0f) {
+        start_ripple_nx_ = std::clamp(ptr.down_x / width_, 0.0f, 1.0f);
+        start_ripple_ny_ = std::clamp(ptr.down_y / height_, 0.0f, 1.0f);
+        start_ripple_until_ms_ = now_ms + kStartRippleDurationMs;
+      }
+      return;
+    }
+    if (ptr.in_handle || width_ <= 0.0f || height_ <= 0.0f) {
+      return;
+    }
+    const float nx = std::clamp(ptr.down_x / width_, 0.0f, 1.0f);
+    const float ny = std::clamp(ptr.down_y / height_, 0.0f, 1.0f);
+    if (ui_mode_ == wos::hooks::GameUiMode::kStartScreen) {
+      QueuePulseLocked(kStart, kStartPulseMs, now_ms);
+      start_ripple_nx_ = nx;
+      start_ripple_ny_ = ny;
+      start_ripple_until_ms_ = now_ms + kStartRippleDurationMs;
+    } else if (ui_mode_ == wos::hooks::GameUiMode::kMenu && !ptr.swiped) {
+      const wos::hooks::MenuTapAction action = wos::hooks::ResolveMenuTapAction(guest_snapshot_, nx, ny);
+      if (action.dpad_steps != 0 || action.send_confirm) {
+        pulses_.clear();
+        pulse_end_ms_ = 0;
+        const int steps = std::clamp(std::abs(action.dpad_steps), 0, 8);
+        const uint16_t dir = action.dpad_steps >= 0 ? kDPadDown : kDPadUp;
+        for (int i = 0; i < steps; ++i) {
+          QueuePulseLocked(dir, kMenuStepHoldMs, now_ms);
+          QueuePulseLocked(0, kMenuStepGapMs, now_ms);
+        }
+        if (action.send_confirm) {
+          QueuePulseLocked(kA, kMenuConfirmHoldMs, now_ms);
+        }
+      }
+    }
+    return;
+  }
+
   const auto it = active_.find(pointer_id);
   if (it == active_.end()) {
     return;
@@ -182,26 +435,40 @@ void ControlState::PointerUp(uint32_t pointer_id) {
 
 void ControlState::ReleaseAll() {
   std::lock_guard lock(mutex_);
-  active_.clear();
-  presses_.clear();
-  stick_by_control_.clear();
-  sticks_ = {};
+  ClearActiveTouchesLocked();
+  pulses_.clear();
+  pulse_end_ms_ = 0;
 }
 
 std::string ControlState::PointerTarget(uint32_t pointer_id) const {
   std::lock_guard lock(mutex_);
+  if (const auto uit = ui_active_.find(pointer_id); uit != ui_active_.end()) {
+    return uit->second.pill_id;
+  }
   const auto it = active_.find(pointer_id);
   return it == active_.end() ? std::string{} : it->second.control;
 }
 
-PadState ControlState::Read() const {
+PadState ControlState::ReadAt(int64_t now_ms) const {
   std::lock_guard lock(mutex_);
   PadState out;
   if (!enabled_) {
     return out;
   }
+  PumpPulsesLocked(now_ms);
+  if (!pulses_.empty()) {
+    out.buttons = static_cast<uint16_t>(out.buttons | pulses_.front().buttons);
+  }
   for (const auto& [id, count] : presses_) {
     if (count <= 0) {
+      continue;
+    }
+    if (ui_mode_ != wos::hooks::GameUiMode::kGameplay) {
+      for (const UiPill& p : BuildUiPillsLocked(now_ms)) {
+        if (p.id == id && p.button != 0) {
+          out.buttons = static_cast<uint16_t>(out.buttons | p.button);
+        }
+      }
       continue;
     }
     const Control* c = layout_.Find(id);
@@ -217,6 +484,9 @@ PadState ControlState::Read() const {
       continue;
     }
     out.buttons = static_cast<uint16_t>(out.buttons | c->button);
+  }
+  if (ui_mode_ != wos::hooks::GameUiMode::kGameplay) {
+    return out;
   }
   auto axis = [](float v) {
     // Deadzone, then rescale the remaining travel onto the full range.
@@ -234,14 +504,30 @@ PadState ControlState::Read() const {
   return out;
 }
 
-DrawList ControlState::Snapshot() const {
+DrawList ControlState::SnapshotAt(int64_t now_ms) const {
   std::lock_guard lock(mutex_);
   DrawList list;
+  list.ui_mode = ui_mode_;
   list.width = width_;
   list.height = height_;
   list.opacity = layout_.opacity;
   list.labels = layout_.labels;
   list.scale = layout_.scale;
+  list.ui_pills = BuildUiPillsLocked(now_ms);
+  if (ui_mode_ == wos::hooks::GameUiMode::kCutscene && now_ms < cutscene_controls_until_ms_) {
+    list.cutscene_hud_visible = true;
+    const int64_t remaining = cutscene_controls_until_ms_ - now_ms;
+    list.cutscene_hud_alpha = remaining < 600 ? std::clamp(static_cast<float>(remaining) / 600.0f, 0.0f, 1.0f) : 1.0f;
+  }
+  if (ui_mode_ == wos::hooks::GameUiMode::kStartScreen && now_ms < start_ripple_until_ms_) {
+    list.start_ripple_active = true;
+    list.start_ripple_nx = start_ripple_nx_;
+    list.start_ripple_ny = start_ripple_ny_;
+    list.start_ripple_alpha =
+        std::clamp(static_cast<float>(start_ripple_until_ms_ - now_ms) /
+                       static_cast<float>(kStartRippleDurationMs),
+                   0.0f, 1.0f);
+  }
   for (const Control& c : layout_.controls) {
     if (!c.visible) {
       continue;

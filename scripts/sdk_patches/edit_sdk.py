@@ -6,10 +6,14 @@ one logical change with exact-anchor replacements, so an upstream edit that move
 instead of skipping. regenerate.sh diffs the tree after each function and stores the result under
 patches/rexglue-sdk/. See ARCHITECTURE.md for what each patch is for.
 """
+import os
 import pathlib
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[2] / "third_party" / "rexglue-sdk"
+ROOT = pathlib.Path(
+    os.environ.get("REXSDK_DIR")
+    or (pathlib.Path(__file__).resolve().parents[2] / "third_party" / "rexglue-sdk")
+)
 
 
 def replace(path, old, new, count=1):
@@ -351,11 +355,18 @@ def patch_android_surface_and_sdl_touch():
         "      case SDL_EVENT_FINGER_UP:\n        action = TouchEvent::Action::kUp;\n        break;\n"
         "      case SDL_EVENT_FINGER_CANCELED:\n        action = TouchEvent::Action::kCancel;\n        break;\n"
         "      default:\n        break;\n    }\n"
-        "    int width = 0;\n    int height = 0;\n    if (window) {\n      SDL_GetWindowSize(window, &width, &height);\n    }\n"
-        "    const f32 density = GetPixelDensity();\n"
+        "    int width = 0;\n    int height = 0;\n    if (window) {\n"
+        "      SDL_GetWindowSizeInPixels(window, &width, &height);\n"
+        "      if (width <= 0 || height <= 0) {\n"
+        "        SDL_GetWindowSize(window, &width, &height);\n"
+        "        const f32 density = GetPixelDensity();\n"
+        "        width = static_cast<int>(std::trunc(static_cast<f32>(width) * density));\n"
+        "        height = static_cast<int>(std::trunc(static_cast<f32>(height) * density));\n"
+        "      }\n"
+        "    }\n"
         "    TouchEvent e(UIEvent::Type::kTouch, static_cast<u32>(event.tfinger.fingerID), action,\n"
-        "                 std::trunc(event.tfinger.x * static_cast<f32>(width) * density),\n"
-        "                 std::trunc(event.tfinger.y * static_cast<f32>(height) * density));\n"
+        "                 std::trunc(event.tfinger.x * static_cast<f32>(width)),\n"
+        "                 std::trunc(event.tfinger.y * static_cast<f32>(height)));\n"
         "    Deliver(e);\n  }\n\n"
         "  void Process(const SDL_Event& event) {\n    if (event.type == wakeup_event) {\n      return;\n    }\n",
     )
@@ -1052,6 +1063,45 @@ def patch_ui_window_size_query():
         "ui::WindowSize UISystem::GetWindowSize() const {\n"
         "  return ui::WindowSize{state_->window_width, state_->window_height};\n"
         "}\n",
+    )
+
+
+def patch_android_sdl3_lifecycle():
+    # Deliver Android background/foreground and process termination events so touch and gamepad
+    # state reset cleanly on app switch / lock screen and surface restore triggers resize.
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
+        "      case SDL_EVENT_QUIT: {\n"
+        "        quit_requested = true;\n"
+        "        UIEvent e(UIEvent::Type::kClose);\n"
+        "        Deliver(e);\n"
+        "        break;\n"
+        "      }\n",
+        "      case SDL_EVENT_QUIT:\n"
+        "      case SDL_EVENT_TERMINATING: {\n"
+        "        quit_requested = true;\n"
+        "        UIEvent e(UIEvent::Type::kClose);\n"
+        "        Deliver(e);\n"
+        "        break;\n"
+        "      }\n"
+        "      case SDL_EVENT_WILL_ENTER_BACKGROUND: {\n"
+        "        has_focus = false;\n"
+        "        UISetupEvent focus_lost(UIEvent::Type::kFocus);\n"
+        "        Deliver(focus_lost);\n"
+        "        UIEvent minimized(UIEvent::Type::kMinimized);\n"
+        "        Deliver(minimized);\n"
+        "        break;\n"
+        "      }\n"
+        "      case SDL_EVENT_DID_ENTER_FOREGROUND: {\n"
+        "        UIEvent restored(UIEvent::Type::kRestored);\n"
+        "        Deliver(restored);\n"
+        "        has_focus = true;\n"
+        "        UISetupEvent focus_gained(UIEvent::Type::kFocus);\n"
+        "        Deliver(focus_gained);\n"
+        "        UISetupEvent resized(UIEvent::Type::kResize);\n"
+        "        Deliver(resized);\n"
+        "        break;\n"
+        "      }\n",
     )
 
 

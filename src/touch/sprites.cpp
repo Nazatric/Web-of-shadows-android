@@ -46,27 +46,35 @@ struct Glyph {
   uint32_t color;
 };
 
-// The default layout's labels, and a few more a layout may use. The face buttons carry the Xbox
-// 360 colours the game's own prompts use; RT is the swing (an arc), LT the lock-on, LB the wall
-// sprint, RB the block.
+// Native Spider-Man: Web of Shadows action glyphs first (no Xbox gamepad glyphs by default), plus
+// contextual menu/cutscene glyphs and legacy A/B/X/Y aliases for user-customized JSON layouts.
 constexpr Glyph kGlyphs[] = {
+    {"JUMP", "icon_jump", 0xFFFFFF},
+    {"ATTACK", "icon_wos_melee", 0xFFFFFF},
+    {"STRIKE", "icon_wos_webstrike", 0xFFFFFF},
+    {"WEB", "icon_wos_web", 0xFFFFFF},
+    {"SWING", "icon_wos_swing", 0xFFFFFF},
+    {"SENSE", "icon_wos_sense", 0xFFFFFF},
+    {"SPRINT", "icon_arrow", 0xFFFFFF},
+    {"DODGE", "icon_shield", 0xFFFFFF},
+    {"SUIT", "icon_wos_suit", 0xFFFFFF},
+    {"CAM", "icon_crosshair", 0xFFFFFF},
+    {"MAP", "icon_map", 0xFFFFFF},
+    {"PAUSE", "icon_pause", 0xFFFFFF},
+    {"SKIP", "icon_skip", 0xFFFFFF},
+    {"BACK", "icon_back", 0xFFFFFF},
+    {"CONFIRM", "icon_checkmark", 0xFFFFFF},
+    {"START", "icon_game_start", 0xFFFFFF},
+    {"MENU", "icon_menu", 0xFFFFFF},
     {"A", "icon_button_a", 0x6CCB5F},
     {"B", "icon_button_b", 0xEB5345},
     {"X", "icon_button_x", 0x4A8DF0},
     {"Y", "icon_button_y", 0xF2C33C},
-    {"RT", "icon_arrow_curved", 0xFFFFFF},
-    {"LT", "icon_target", 0xFFFFFF},
+    {"RT", "icon_wos_swing", 0xFFFFFF},
+    {"LT", "icon_wos_sense", 0xFFFFFF},
     {"LB", "icon_arrow", 0xFFFFFF},
     {"RB", "icon_shield", 0xFFFFFF},
-    {"START", "icon_pause", 0xFFFFFF},
-    {"PAUSE", "icon_pause", 0xFFFFFF},
-    {"BACK", "icon_menu", 0xFFFFFF},
-    {"MENU", "icon_menu", 0xFFFFFF},
-    {"SUIT", "icon_arrow_rotate", 0xFFFFFF},
-    {"CAM", "icon_crosshair", 0xFFFFFF},
-    {"JUMP", "icon_jump", 0xFFFFFF},
     {"FIRE", "icon_fire", 0xFFFFFF},
-    {"ATTACK", "icon_sword", 0xFFFFFF},
     {"GRAB", "icon_hand", 0xFFFFFF},
 };
 

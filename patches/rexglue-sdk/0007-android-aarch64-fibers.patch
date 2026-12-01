@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0ca73b9f..a3ea2a09 100644
+index 0ca73b9..a3ea2a0 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -301,6 +301,11 @@ add_compile_options(
@@ -15,7 +15,7 @@ index 0ca73b9f..a3ea2a09 100644
  add_subdirectory(src/xenos)
  add_subdirectory(src/ppc)
 diff --git a/src/base/CMakeLists.txt b/src/base/CMakeLists.txt
-index fec2649c..539af108 100644
+index fec2649..539af10 100644
 --- a/src/base/CMakeLists.txt
 +++ b/src/base/CMakeLists.txt
 @@ -132,6 +132,15 @@ elseif (UNIX)
@@ -35,7 +35,7 @@ index fec2649c..539af108 100644
    rexbase
    PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
 diff --git a/src/base/fiber_posix.cpp b/src/base/fiber_posix.cpp
-index 56268eb0..d854952a 100644
+index 56268eb..d854952 100644
 --- a/src/base/fiber_posix.cpp
 +++ b/src/base/fiber_posix.cpp
 @@ -6,6 +6,14 @@
@@ -55,7 +55,7 @@ index 56268eb0..d854952a 100644
  #if defined(__APPLE__)
 diff --git a/src/base/fiber_ucontext_aarch64.S b/src/base/fiber_ucontext_aarch64.S
 new file mode 100644
-index 00000000..2c498124
+index 0000000..2c49812
 --- /dev/null
 +++ b/src/base/fiber_ucontext_aarch64.S
 @@ -0,0 +1,97 @@
@@ -158,7 +158,7 @@ index 00000000..2c498124
 +	.section .note.GNU-stack,"",%progbits
 diff --git a/src/base/fiber_ucontext_aarch64.cpp b/src/base/fiber_ucontext_aarch64.cpp
 new file mode 100644
-index 00000000..55c5af7a
+index 0000000..55c5af7
 --- /dev/null
 +++ b/src/base/fiber_ucontext_aarch64.cpp
 @@ -0,0 +1,98 @@
@@ -262,7 +262,7 @@ index 00000000..55c5af7a
 +#endif
 diff --git a/src/base/fiber_ucontext_aarch64.h b/src/base/fiber_ucontext_aarch64.h
 new file mode 100644
-index 00000000..110b4a39
+index 0000000..110b4a3
 --- /dev/null
 +++ b/src/base/fiber_ucontext_aarch64.h
 @@ -0,0 +1,32 @@

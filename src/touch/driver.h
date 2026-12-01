@@ -17,8 +17,9 @@ inline constexpr std::string_view kDriverName = "touch";
 
 class TouchInputDriver final : public rex::hid::IInputDriver {
  public:
-  /** A fixed, nonzero id: the input system keys devices by it. */
-  static constexpr rex::u64 kDeviceID = 0x544F5543483031ULL;  // "TOUCH01"
+  /** Fixed, nonzero ids: the input system keys devices by them. */
+  static constexpr rex::u64 kDeviceID = 0x544F5543483031ULL;              // "TOUCH01"
+  static constexpr rex::u64 kLooseGamepadDeviceID = 0x4D495549504144ULL;  // "MIUIPAD"
 
   std::string_view GetName() const override { return kDriverName; }
   [[nodiscard]] rex::Result<void> Initialize(rex::IDriverContext& context) override;

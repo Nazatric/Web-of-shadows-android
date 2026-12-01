@@ -6,6 +6,7 @@
 
 #include "touch/controls.h"
 #include "touch/settings.h"
+#include "wos/loose_gamepad.h"
 
 namespace wos::touch {
 
@@ -42,23 +43,47 @@ rex::Result<void> TouchInputDriver::Initialize(rex::IDriverContext& context) {
 void TouchInputDriver::Shutdown() {}
 
 rex::u64 TouchInputDriver::GetDeviceRevision() const {
-  // The pad appears and disappears with the touch.enabled setting.
-  return Settings().enabled.Get() ? 1 : 0;
+  // Re-enumerate when touch controls toggle OR when a loose OEM Android gamepad first appears.
+  const rex::u64 touch_bit = Settings().enabled.Get() ? 1ULL : 0ULL;
+  const rex::u64 loose_bit = wos::hid_bridge::LooseGamepad().IsActive() ? 2ULL : 0ULL;
+  return touch_bit | loose_bit;
 }
 
 void TouchInputDriver::EnumerateDevices(std::vector<rex::hid::PadDevice>& out) {
   out.clear();
-  if (!Settings().enabled.Get()) {
-    return;
+  if (Settings().enabled.Get()) {
+    rex::hid::PadDevice device;
+    device.id.value = kDeviceID;
+    device.name = "Touch controls";
+    device.info.type = rex::hid::PadType::kX360;
+    out.push_back(std::move(device));
   }
-  rex::hid::PadDevice device;
-  device.id.value = kDeviceID;
-  device.name = "Touch controls";
-  device.info.type = rex::hid::PadType::kX360;
-  out.push_back(std::move(device));
+  if (wos::hid_bridge::LooseGamepad().IsActive()) {
+    rex::hid::PadDevice loose;
+    loose.id.value = kLooseGamepadDeviceID;
+    loose.name = "Android controller bridge";
+    loose.info.type = rex::hid::PadType::kX360;
+    out.push_back(std::move(loose));
+  }
 }
 
 rex::Result<rex::hid::PadState> TouchInputDriver::GetDeviceState(rex::hid::PadDeviceID id) {
+  if (id.value == kLooseGamepadDeviceID) {
+    if (!wos::hid_bridge::LooseGamepad().IsActive()) {
+      return rex::Err<rex::hid::PadState>(rex::ErrorCategory::kNotFound,
+                                          "the loose controller bridge is inactive");
+    }
+    const auto reading = wos::hid_bridge::LooseGamepad().Read();
+    rex::hid::PadState pad;
+    pad.buttons = reading.buttons;
+    pad.left_trigger = reading.left_trigger;
+    pad.right_trigger = reading.right_trigger;
+    pad.thumb_lx = reading.thumb_lx;
+    pad.thumb_ly = reading.thumb_ly;
+    pad.thumb_rx = reading.thumb_rx;
+    pad.thumb_ry = reading.thumb_ry;
+    return pad;
+  }
   if (id.value != kDeviceID || !Settings().enabled.Get()) {
     return rex::Err<rex::hid::PadState>(rex::ErrorCategory::kNotFound, "the touch pad is not present");
   }
@@ -76,7 +101,7 @@ rex::Result<rex::hid::PadState> TouchInputDriver::GetDeviceState(rex::hid::PadDe
 
 rex::Result<rex::hid::PadCapabilities> TouchInputDriver::GetDeviceCapabilities(
     rex::hid::PadDeviceID id) {
-  if (id.value != kDeviceID) {
+  if (id.value != kDeviceID && id.value != kLooseGamepadDeviceID) {
     return rex::Err<rex::hid::PadCapabilities>(rex::ErrorCategory::kNotFound,
                                                "the touch pad is not present");
   }
@@ -86,7 +111,7 @@ rex::Result<rex::hid::PadCapabilities> TouchInputDriver::GetDeviceCapabilities(
 rex::Result<void> TouchInputDriver::SetDeviceVibration(rex::hid::PadDeviceID id,
                                                        const rex::hid::PadVibration& vibration) {
   static_cast<void>(vibration);
-  if (id.value != kDeviceID) {
+  if (id.value != kDeviceID && id.value != kLooseGamepadDeviceID) {
     return rex::Err<void>(rex::ErrorCategory::kNotFound, "the touch pad is not present");
   }
   return rex::Ok();

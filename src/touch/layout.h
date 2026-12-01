@@ -70,7 +70,7 @@ struct Control {
 
 struct Layout {
   std::vector<Control> controls;
-  float opacity = 0.55f;  /**< 0 to 1. */
+  float opacity = 0.78f;  /**< 0 to 1. */
   float scale = 1.0f;     /**< Multiplies every radius. */
   bool labels = true;     /**< Draw the labels. */
 

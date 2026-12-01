@@ -1,5 +1,5 @@
 diff --git a/include/rex/ppc/kernel_hook.h b/include/rex/ppc/kernel_hook.h
-index 3da73fb3..a3381c94 100644
+index 3da73fb..a3381c9 100644
 --- a/include/rex/ppc/kernel_hook.h
 +++ b/include/rex/ppc/kernel_hook.h
 @@ -44,4 +44,19 @@ struct KernelHooks {
@@ -23,7 +23,7 @@ index 3da73fb3..a3381c94 100644
 +
  }  // namespace rex::ppc
 diff --git a/src/ppc/kernel_hook.cpp b/src/ppc/kernel_hook.cpp
-index fc3d3e6d..a50c43ab 100644
+index fc3d3e6..a50c43a 100644
 --- a/src/ppc/kernel_hook.cpp
 +++ b/src/ppc/kernel_hook.cpp
 @@ -14,6 +14,7 @@ namespace rex::ppc {

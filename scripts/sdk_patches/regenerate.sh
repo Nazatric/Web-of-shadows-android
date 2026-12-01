@@ -32,6 +32,7 @@ patches=(
   "0008-android-plain-blocks|patch_android_plain_blocks"
   "0009-vulkan-android-device-requirements|patch_vulkan_android_device_requirements"
   "0010-ui-window-size-query|patch_ui_window_size_query"
+  "0011-android-sdl3-lifecycle|patch_android_sdl3_lifecycle"
 )
 
 rm -f "$OUT"/[0-9][0-9][0-9][0-9]-*.patch

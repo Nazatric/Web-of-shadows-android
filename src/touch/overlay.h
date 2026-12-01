@@ -35,6 +35,7 @@ class TouchOverlay final : public rex::ui::DialogBase {
 
   void ApplyLayoutSetting();
   void DrawControls(ImGuiIO& io, const DrawList& list);
+  void DrawContextUi(ImGuiIO& io, const DrawList& list);
   void DrawHandle(ImGuiIO& io, const DrawList& list);
   void DrawEditor(ImGuiIO& io, const DrawList& list);
   void DrawToolbar(const DrawList& list);

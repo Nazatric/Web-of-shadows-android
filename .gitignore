@@ -32,6 +32,10 @@ android/*.jks
 *.aab
 *.apks
 
+# Logs & Kenney zip archives kept locally
+LOGS/
+*.zip
+
 # Keys and encrypted uploads
 *.keystore
 *.jks

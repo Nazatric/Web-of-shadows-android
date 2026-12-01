@@ -1,5 +1,5 @@
 diff --git a/src/base/host_alloc.cpp b/src/base/host_alloc.cpp
-index 1f28167e..b5ea69c8 100644
+index 1f28167..b5ea69c 100644
 --- a/src/base/host_alloc.cpp
 +++ b/src/base/host_alloc.cpp
 @@ -26,6 +26,9 @@
