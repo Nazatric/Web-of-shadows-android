@@ -17,6 +17,7 @@ enum class GameUiMode : uint8_t {
   kStartScreen = 2, // Legal splash or Title "PRESS START" screen.
   kMenu = 3,        // Main Menu, Pause Menu, Map/Upgrades/Scrapbook, or Modal Dialog.
   kGameplay = 4,    // Active NYC free-roam / combat / web-swinging.
+  kLoading = 5,     // Black fade curtain or level/area loading screen.
 };
 
 /** Fullscreen presentation & projection aspect policy. */

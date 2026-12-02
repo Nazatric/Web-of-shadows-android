@@ -337,7 +337,7 @@ void TestContextUiModes() {
   Check(state.SnapshotAt(1150).start_ripple_active, "start screen shows tap ripple");
   Check(state.ReadAt(1300).buttons == 0, "kStart pulse auto-releases");
 
-  // 2. Menu mode: tapping a menu item steps D-pad and confirms, swiping scrolls without confirming.
+  // 2. Menu mode: Main Menu exposes D-Pad + Back + Storage (Y) + Select (A) without Tab clutter.
   GuestSnapshot menu_snap{};
   menu_snap.memory_ready = true;
   menu_snap.main_menu_visible = true;
@@ -346,57 +346,131 @@ void TestContextUiModes() {
   menu_snap.main_menu_selected = 0;
   state.SetUiContext(GameUiMode::kMenu, menu_snap, 2000);
   const auto menu_pills = state.SnapshotAt(2000).ui_pills;
-  Check(menu_pills.size() == 4, "menu exposes Back, Confirm, < Tab, Tab > pills");
+  Check(menu_pills.size() == 7,
+        "main menu exposes 4 D-pad arrows, Back, Storage (Y), and Select (A)");
 
-  // Tap Back pill -> kB.
-  for (const UiPill& p : menu_pills) {
-    if (p.id == "ui_menu_back") {
-      state.PointerDown(3, p.nx * w, p.ny * h, 2010);
-      Check((state.ReadAt(2015).buttons & kB) != 0, "holding menu Back pill asserts kB");
-      state.PointerUp(3, 2020);
-      Check((state.ReadAt(2040).buttons & kB) != 0, "quick tap on Back retains short pulse");
-      Check(state.ReadAt(2200).buttons == 0, "Back pulse clears cleanly");
+  auto find_pill = [](const std::vector<UiPill>& pills, std::string_view id) -> const UiPill* {
+    for (const UiPill& p : pills) {
+      if (p.id == id) return &p;
     }
+    return nullptr;
+  };
+  Check(find_pill(menu_pills, "ui_menu_tab_prev") == nullptr,
+        "main menu hides irrelevant Pause tabs");
+  Check(find_pill(menu_pills, "ui_menu_storage") != nullptr,
+        "main menu exposes Storage (Y) button");
+
+  // Quick tap on Back registers immediately on PointerDown, holds minimum pulse, leaves press_flash.
+  const UiPill* back_pill = find_pill(menu_pills, "ui_menu_back");
+  Check(back_pill != nullptr, "menu Back pill present");
+  if (back_pill) {
+    state.PointerDown(3, back_pill->nx * w, back_pill->ny * h, 2010);
+    Check((state.ReadAt(2012).buttons & kB) != 0, "menu Back asserts kB immediately on down");
+    state.PointerUp(3, 2025);
+    Check((state.ReadAt(2050).buttons & kB) != 0, "quick tap on Back retains minimum pulse");
+    const auto flash_snap = state.SnapshotAt(2090);
+    const UiPill* flashed = find_pill(flash_snap.ui_pills, "ui_menu_back");
+    Check(flashed != nullptr && flashed->press_flash > 0.2f,
+          "menu pill retains visible press_flash after release");
+    Check(state.ReadAt(2200).buttons == 0, "Back pulse clears cleanly");
+    const auto faded_snap = state.SnapshotAt(2300);
+    const UiPill* faded = find_pill(faded_snap.ui_pills, "ui_menu_back");
+    Check(faded != nullptr && faded->press_flash == 0.0f, "press_flash decays back to zero");
   }
 
-  // Tap 4th menu option row (y ~ 0.72) from selected=0 -> steps down 3 times then kA.
-  state.PointerDown(4, 0.30f * w, 0.72f * h, 2300);
-  state.PointerUp(4, 2310);
-  Check(state.ReadAt(2320).buttons == kDPadDown, "menu tap step 1 sends DPadDown");
-  Check(state.ReadAt(2360).buttons == 0, "menu tap release gap between steps");
-  Check(state.ReadAt(2395).buttons == kDPadDown, "menu tap step 2 sends DPadDown");
-  Check(state.ReadAt(2600).buttons == kA, "menu tap ends with kA confirm");
-  Check(state.ReadAt(2750).buttons == 0, "menu tap sequence completes cleanly");
+  // Rapid double-tap on Select (A) produces two edges separated by a clean zero gap.
+  if (const UiPill* sel = find_pill(menu_pills, "ui_menu_confirm")) {
+    state.PointerDown(30, sel->nx * w, sel->ny * h, 2320);
+    state.PointerUp(30, 2335);
+    Check((state.ReadAt(2340).buttons & kA) != 0, "first Select tap asserts kA");
+    state.PointerDown(31, sel->nx * w, sel->ny * h, 2360);
+    state.PointerUp(31, 2375);
+    Check(state.ReadAt(2380).buttons == 0, "re-tap inserts clean release gap");
+    Check((state.ReadAt(2415).buttons & kA) != 0, "second Select tap rises cleanly");
+    Check(state.ReadAt(2600).buttons == 0, "second Select tap releases cleanly");
+  }
+
+  // Main menu D-pad down arrow works directly.
+  if (const UiPill* dp_down = find_pill(menu_pills, "ui_menu_dp_down")) {
+    state.PointerDown(32, dp_down->nx * w, dp_down->ny * h, 2620);
+    Check((state.ReadAt(2625).buttons & kDPadDown) != 0, "Kenney menu D-pad down asserts kDPadDown");
+    state.PointerUp(32, 2650);
+    Check(state.ReadAt(2800).buttons == 0, "D-pad down clears cleanly");
+  }
+
+  // Pause menu context reveals < Tab and Tab > pills while keeping D-pad, Back, Select.
+  GuestSnapshot pause_snap{};
+  pause_snap.memory_ready = true;
+  pause_snap.pause_widget_visible = true;
+  state.SetUiContext(GameUiMode::kMenu, pause_snap, 2820);
+  const auto pause_pills = state.SnapshotAt(2820).ui_pills;
+  Check(pause_pills.size() == 8 && find_pill(pause_pills, "ui_menu_tab_prev") != nullptr,
+        "pause menu exposes < Tab and Tab > pills");
+
+  // Restore main menu snapshot for direct item tap & swipe checks.
+  state.SetUiContext(GameUiMode::kMenu, menu_snap, 2850);
+
+  // Tap 4th menu option row (VIBRATION, y ~ 0.665) from selected=0 -> steps down 3 times then kA.
+  state.PointerDown(4, 0.30f * w, 0.665f * h, 2900);
+  state.PointerUp(4, 2910);
+  Check(state.ReadAt(2920).buttons == kDPadDown, "menu tap step 1 sends DPadDown");
+  Check(state.ReadAt(2970).buttons == 0, "menu tap release gap between steps");
+  Check(state.ReadAt(3010).buttons == kDPadDown, "menu tap step 2 sends DPadDown");
+  Check(state.ReadAt(3200).buttons == kA, "menu tap ends with kA confirm");
+  Check(state.ReadAt(3400).buttons == 0, "menu tap sequence completes cleanly");
 
   // Swipe up in menu -> queues DPadUp without kA confirm.
-  state.PointerDown(5, 0.45f * w, 0.70f * h, 2800);
-  state.PointerMove(5, 0.45f * w, 0.50f * h, 2820);
-  state.PointerUp(5, 2830);
-  Check(state.ReadAt(2835).buttons == kDPadUp, "menu swipe emits directional step");
-  Check(state.ReadAt(3000).buttons == 0, "menu swipe does not confirm on lift");
+  state.PointerDown(5, 0.45f * w, 0.70f * h, 3450);
+  state.PointerMove(5, 0.45f * w, 0.50f * h, 3470);
+  state.PointerUp(5, 3480);
+  Check(state.ReadAt(3485).buttons == kDPadUp, "menu swipe emits directional step");
+  Check(state.ReadAt(3700).buttons == 0, "menu swipe does not confirm on lift");
 
-  // 3. Cutscene mode: hidden initially, first tap reveals Skip/Pause, second tap skips.
+  // 3. Cutscene mode: hidden visually initially; center tap reveals Skip (A) & Pause (Start);
+  // direct tap in Skip/Pause corner triggers immediately on tap #1 without swallowing it!
   GuestSnapshot cs_snap{};
   cs_snap.memory_ready = true;
   cs_snap.cutscene_active_byte = 1;
   state.SetUiContext(GameUiMode::kCutscene, cs_snap, 4000);
   Check(!state.SnapshotAt(4000).cutscene_hud_visible, "cutscene HUD starts hidden");
 
-  // First tap reveals HUD without pressing Start.
-  state.PointerDown(6, 0.50f * w, 0.50f * h, 4100);
-  state.PointerUp(6, 4120);
-  Check(state.ReadAt(4130).buttons == 0, "first cutscene tap reveals controls instead of skipping");
-  const DrawList cs_list = state.SnapshotAt(4150);
-  Check(cs_list.cutscene_hud_visible && cs_list.ui_pills.size() == 1, "Skip/Pause pill visible");
+  // Direct tap on hidden Skip (A) corner acts immediately on tap 1.
+  const auto hidden_pills = state.SnapshotAt(4000).ui_pills;
+  Check(hidden_pills.size() == 2, "cutscene exposes Skip and Pause hit targets");
+  const UiPill* skip_pill = find_pill(hidden_pills, "ui_cutscene_skip");
+  const UiPill* pause_pill = find_pill(hidden_pills, "ui_cutscene_pause");
+  Check(skip_pill != nullptr && pause_pill != nullptr, "Skip (A) and Pause (Start) present");
+  if (skip_pill) {
+    state.PointerDown(40, skip_pill->nx * w, skip_pill->ny * h, 4010);
+    Check((state.ReadAt(4015).buttons & kA) != 0,
+          "direct tap on Skip triggers kA immediately even when HUD was hidden");
+    Check(state.SnapshotAt(4020).cutscene_hud_visible, "tapping Skip also reveals HUD");
+    state.PointerUp(40, 4030);
+    Check(state.ReadAt(4200).buttons == 0, "Skip pulse clears cleanly");
+  }
 
-  // Second tap on Skip pill pulses kStart.
-  const UiPill& skip = cs_list.ui_pills.front();
-  state.PointerDown(7, skip.nx * w, skip.ny * h, 4200);
-  state.PointerUp(7, 4220);
-  Check(state.ReadAt(4240).buttons == kStart, "tapping revealed Skip pill pulses kStart");
+  // Wait past auto-hide (4000ms), then center tap reveals without triggering Skip or Pause.
+  Check(!state.SnapshotAt(8500).cutscene_hud_visible, "cutscene HUD auto-hides after timeout");
+  state.PointerDown(6, 0.50f * w, 0.50f * h, 8600);
+  state.PointerUp(6, 8620);
+  Check(state.ReadAt(8630).buttons == 0, "center cutscene tap reveals controls instead of skipping");
+  Check(state.SnapshotAt(8650).cutscene_hud_visible, "cutscene HUD visible after center tap");
+  if (pause_pill) {
+    state.PointerDown(7, pause_pill->nx * w, pause_pill->ny * h, 8700);
+    state.PointerUp(7, 8720);
+    Check(state.ReadAt(8740).buttons == kStart, "tapping Pause pill pulses kStart");
+  }
 
-  // Auto-hides after kCutsceneRevealMs (3500ms).
-  Check(!state.SnapshotAt(8000).cutscene_hud_visible, "cutscene HUD auto-hides after timeout");
+  // 4. Loading / black curtain mode: no pills shown, touches ignored.
+  GuestSnapshot load_snap{};
+  load_snap.memory_ready = true;
+  load_snap.frontend_ptr = 0x40100000u;
+  load_snap.frontend_state = 5;
+  state.SetUiContext(GameUiMode::kLoading, load_snap, 9000);
+  Check(state.SnapshotAt(9000).ui_pills.empty(), "kLoading hides all UI pills");
+  state.PointerDown(8, 0.50f * w, 0.50f * h, 9010);
+  state.PointerUp(8, 9030);
+  Check(state.ReadAt(9035).buttons == 0, "kLoading ignores stray taps");
 }
 
 }  // namespace

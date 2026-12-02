@@ -40,6 +40,8 @@ struct UiPill {
   float nw = 0.0f;  // Normalized width [0, 1]
   float nh = 0.0f;  // Normalized height [0, 1]
   bool pressed = false;
+  bool is_dpad = false;
+  float press_flash = 0.0f;  // 0..1 active glow & bounce decay after press/release
 };
 
 /** What the overlay draws: every control in pixels with its live state. */
@@ -49,6 +51,7 @@ struct DrawItem {
   float y = 0.0f;
   float radius = 0.0f;
   bool pressed = false;
+  float press_flash = 0.0f;  // 0..1 active glow & bounce decay after press/release
   float knob_dx = 0.0f;  /**< Stick: knob offset from the center, in pixels. */
   float knob_dy = 0.0f;
   bool floating = false; /**< Stick: x and y are where the finger landed, not the layout position. */
@@ -75,7 +78,8 @@ class ControlState {
  public:
   // Stick travel below this fraction of the radius reads as zero.
   static constexpr float kStickDeadzone = 0.18f;
-  static constexpr int64_t kCutsceneRevealMs = 3500;
+  static constexpr int64_t kCutsceneRevealMs = 4000;
+  static constexpr int64_t kPressFlashMs = 190;
 
   static int64_t NowMs();
 
@@ -162,8 +166,19 @@ class ControlState {
     int64_t duration_ms = 0;
   };
 
+  struct LatchedPill {
+    std::string id;
+    uint16_t button = 0;
+    int64_t gap_until_ms = 0;
+    int64_t release_at_ms = 0;
+    bool pointer_held = false;
+  };
+
   void ClearActiveTouchesLocked();
   void PumpPulsesLocked(int64_t now_ms) const;
+  void PruneUiLatchesLocked(int64_t now_ms) const;
+  void TriggerPillLatchLocked(std::string id, uint16_t button, int64_t min_hold_ms, int64_t now_ms);
+  float ComputeFlashLocked(std::string_view id, bool pressed, int64_t now_ms) const;
   void QueuePulseLocked(uint16_t button, int64_t duration_ms, int64_t now_ms);
   std::vector<UiPill> BuildUiPillsLocked(int64_t now_ms) const;
   float HitRadius(const Control& c) const;
@@ -188,6 +203,8 @@ class ControlState {
   std::unordered_map<uint32_t, Active> active_;
   std::unordered_map<uint32_t, UiPointer> ui_active_;
   std::unordered_map<std::string, int> presses_;  // control/pill id -> pointers on it
+  mutable std::vector<LatchedPill> ui_latches_;
+  mutable std::unordered_map<std::string, int64_t> last_press_ms_;
   std::array<StickValue, 2> sticks_;              // [0] left, [1] right, unit circle
   std::unordered_map<std::string, int> stick_by_control_;
 

@@ -111,6 +111,7 @@ bool DrawSpriteControl(ImDrawList& dl, const Atlas& atlas, const DrawItem& item,
   if (shape == nullptr) {
     return false;
   }
+  const float flash = item.pressed ? 1.0f : std::clamp(item.press_flash, 0.0f, 1.0f);
   float height = item.radius * 2.0f;
   if (shape->w > shape->h) {
     height *= 0.75f;
@@ -118,20 +119,23 @@ bool DrawSpriteControl(ImDrawList& dl, const Atlas& atlas, const DrawItem& item,
              (c.button & (kDPadUp | kDPadDown | kDPadLeft | kDPadRight))) {
     height *= 1.25f;
   }
-  DrawSprite(dl, atlas, *shape, item.x, item.y, height, shape_tint);
-  if (item.pressed) {
+  const float draw_h = height * (1.0f + 0.11f * flash);
+  DrawSprite(dl, atlas, *shape, item.x, item.y, draw_h, shape_tint);
+  if (flash > 0.01f) {
     if (const sprites::Sprite* glow = atlas.Find(sprites::HighlightFor(shape->name))) {
-      DrawSprite(dl, atlas, *glow, item.x, item.y, height, white);
+      DrawSprite(dl, atlas, *glow, item.x, item.y, draw_h, Rgb(0xFFFFFF, std::min(1.0f, alpha * 1.15f) * flash));
     }
+    const float halo_r = item.radius * (1.06f + 0.16f * (1.0f - flash));
+    dl.AddCircle(center, halo_r, WithAlpha(IM_COL32(115, 210, 255, 255), 0.85f * flash), 0, 3.0f);
   }
   if (!labels) {
     return true;
   }
   if (const sprites::Sprite* glyph = atlas.Find(sprites::GlyphFor(c.label))) {
-    const float shape_w = height * static_cast<float>(shape->w) / static_cast<float>(shape->h);
+    const float shape_w = draw_h * static_cast<float>(shape->w) / static_cast<float>(shape->h);
     const float max_glyph_h_for_w =
         shape_w * 0.60f * static_cast<float>(glyph->h) / static_cast<float>(glyph->w);
-    const float glyph_h = std::min(height * 0.56f, max_glyph_h_for_w);
+    const float glyph_h = std::min(draw_h * 0.56f, max_glyph_h_for_w);
     DrawSprite(dl, atlas, *glyph, item.x, item.y, glyph_h, glyph_tint);
   } else {
     DrawLabel(dl, c.label.c_str(), center, font_size, white);
@@ -354,7 +358,8 @@ bool TouchOverlay::Draw(ImGuiIO& io) {
     }
     if (logical.ui_mode == wos::hooks::GameUiMode::kGameplay) {
       DrawControls(io, logical);
-    } else {
+    } else if (logical.ui_mode != wos::hooks::GameUiMode::kLoading &&
+               logical.ui_mode != wos::hooks::GameUiMode::kUnknown) {
       DrawContextUi(io, logical);
     }
   }
@@ -393,10 +398,12 @@ void TouchOverlay::DrawControls(ImGuiIO& io, const DrawList& list) {
         DrawLabel(dl, c.label.c_str(), knob, font_size, WithAlpha(IM_COL32(0, 0, 0, 255), alpha));
       }
     } else {
-      dl.AddCircleFilled(center, item.radius,
-                         WithAlpha(fill, alpha * (item.pressed ? 0.9f : 0.45f)));
-      dl.AddCircle(center, item.radius,
-                   WithAlpha(kControlColor, alpha * (item.pressed ? 1.0f : 0.8f)), 0, rim);
+      const float flash = item.pressed ? 1.0f : std::clamp(item.press_flash, 0.0f, 1.0f);
+      const float r = item.radius * (1.0f + 0.10f * flash);
+      dl.AddCircleFilled(center, r,
+                         WithAlpha(flash > 0.01f ? kPressedColor : fill,
+                                   alpha * (0.45f + 0.45f * flash)));
+      dl.AddCircle(center, r, WithAlpha(kControlColor, alpha * (0.8f + 0.2f * flash)), 0, rim);
       if (list.labels) {
         DrawLabel(dl, c.label.c_str(), center, font_size, WithAlpha(IM_COL32(0, 0, 0, 255), alpha));
       }
@@ -428,38 +435,90 @@ void TouchOverlay::DrawContextUi(ImGuiIO& io, const DrawList& list) {
     hud_alpha *= list.cutscene_hud_alpha;
   }
 
+  if (list.ui_mode == wos::hooks::GameUiMode::kMenu) {
+    // Subtle dark backing under the menu D-pad hub so directional sprites pop over dark menus.
+    const ImVec2 dp_center(0.115f * w, 0.780f * h);
+    const float dp_bg_r = std::max(54.0f, h * 0.145f);
+    dl.AddCircleFilled(dp_center, dp_bg_r, IM_COL32(14, 20, 30, static_cast<int>(hud_alpha * 115.0f)));
+    dl.AddCircle(dp_center, dp_bg_r, IM_COL32(220, 234, 255, static_cast<int>(hud_alpha * 70.0f)),
+                 0, 1.5f);
+  }
+
   ImFont* font = ImGui::GetFont();
   for (const UiPill& pill : list.ui_pills) {
     const float cx = pill.nx * w;
     const float cy = pill.ny * h;
-    const float pw = std::max(84.0f, pill.nw * w);
-    const float ph = std::max(34.0f, pill.nh * h);
+    const float flash = pill.pressed ? 1.0f : std::clamp(pill.press_flash, 0.0f, 1.0f);
+
+    if (pill.is_dpad) {
+      const float dpad_h = std::max(36.0f, pill.nh * h) * (1.0f + 0.14f * flash);
+      const float dpad_r = dpad_h * 0.52f;
+      if (flash > 0.01f) {
+        dl.AddCircleFilled(ImVec2(cx, cy), dpad_r * 1.05f,
+                           IM_COL32(72, 168, 255, static_cast<int>(125.0f * flash)));
+        dl.AddCircle(ImVec2(cx, cy), dpad_r * (1.12f + 0.14f * (1.0f - flash)),
+                     IM_COL32(140, 220, 255, static_cast<int>(230.0f * flash)), 0, 2.5f);
+      }
+      if (const sprites::Sprite* arrow = sprites_ok ? atlas_.Find(pill.icon) : nullptr) {
+        DrawSprite(dl, atlas_, *arrow, cx, cy, dpad_h,
+                   WithAlpha(kControlColor, std::min(1.0f, hud_alpha + 0.25f)));
+        if (flash > 0.01f) {
+          if (const sprites::Sprite* glow = atlas_.Find(sprites::HighlightFor(arrow->name))) {
+            DrawSprite(dl, atlas_, *glow, cx, cy, dpad_h, Rgb(0xFFFFFF, flash));
+          }
+        }
+      }
+      continue;
+    }
+
+    const float pw = std::max(92.0f, pill.nw * w) + 6.0f * flash;
+    const float ph = std::max(38.0f, pill.nh * h) + 4.0f * flash;
     const float rounding = ph * 0.5f;
     const ImVec2 p0(cx - pw * 0.5f, cy - ph * 0.5f);
     const ImVec2 p1(cx + pw * 0.5f, cy + ph * 0.5f);
 
-    const float fill_a = pill.pressed ? 0.85f : 0.62f * hud_alpha;
-    const ImU32 fill_col =
-        pill.pressed ? IM_COL32(72, 148, 255, static_cast<int>(fill_a * 255.0f))
-                     : IM_COL32(16, 22, 32, static_cast<int>(fill_a * 255.0f));
-    const ImU32 border_col = IM_COL32(228, 238, 255, static_cast<int>(hud_alpha * 220.0f));
-    dl.AddRectFilled(p0, p1, fill_col, rounding);
-    dl.AddRect(p0, p1, border_col, rounding, 0, 1.8f);
+    const float base_fill_a = 0.68f * hud_alpha;
+    const float active_fill_a = std::max(base_fill_a, 0.88f * flash);
+    const int fill_r = static_cast<int>(18.0f + (70.0f - 18.0f) * flash);
+    const int fill_g = static_cast<int>(24.0f + (156.0f - 24.0f) * flash);
+    const int fill_b = static_cast<int>(36.0f + (255.0f - 36.0f) * flash);
+    if (flash > 0.01f) {
+      dl.AddRect(ImVec2(p0.x - 4.0f, p0.y - 4.0f), ImVec2(p1.x + 4.0f, p1.y + 4.0f),
+                 IM_COL32(120, 212, 255, static_cast<int>(215.0f * flash)), rounding + 4.0f, 0,
+                 3.0f);
+    }
+    dl.AddRectFilled(p0, p1, IM_COL32(fill_r, fill_g, fill_b, static_cast<int>(active_fill_a * 255.0f)),
+                     rounding);
+    const ImU32 border_col = flash > 0.01f
+                                 ? IM_COL32(255, 255, 255, static_cast<int>((0.80f + 0.20f * flash) * 255.0f))
+                                 : IM_COL32(228, 238, 255, static_cast<int>(hud_alpha * 225.0f));
+    dl.AddRect(p0, p1, border_col, rounding, 0, 1.8f + 1.1f * flash);
 
-    const float icon_size = ph * 0.54f;
+    const float icon_size = ph * 0.56f;
     const sprites::Sprite* icon = sprites_ok ? atlas_.Find(pill.icon) : nullptr;
     const ImVec2 text_size = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, pill.label.c_str());
-    const float gap = icon ? icon_size * 0.32f : 0.0f;
+    const float gap = icon && !pill.label.empty() ? icon_size * 0.34f : 0.0f;
     const float total_w = (icon ? icon_size : 0.0f) + gap + text_size.x;
     const float start_x = cx - total_w * 0.5f;
     if (icon) {
+      uint32_t rgb = 0xFFFFFF;
+      if (pill.icon == "icon_button_a") {
+        rgb = 0x6CCB5F;
+      } else if (pill.icon == "icon_button_b") {
+        rgb = 0xEB5345;
+      } else if (pill.icon == "icon_button_y") {
+        rgb = 0xF2C33C;
+      }
       DrawSprite(dl, atlas_, *icon, start_x + icon_size * 0.5f, cy, icon_size,
-                 WithAlpha(kControlColor, std::min(1.0f, hud_alpha + 0.15f)));
+                 Rgb(rgb, std::min(1.0f, hud_alpha + 0.20f)));
     }
-    const ImVec2 text_pos(start_x + (icon ? icon_size + gap : 0.0f), cy - text_size.y * 0.5f);
-    dl.AddText(font, font_size, text_pos,
-               IM_COL32(255, 255, 255, static_cast<int>(std::min(1.0f, hud_alpha + 0.15f) * 255.0f)),
-               pill.label.c_str());
+    if (!pill.label.empty()) {
+      const ImVec2 text_pos(start_x + (icon ? icon_size + gap : 0.0f), cy - text_size.y * 0.5f);
+      dl.AddText(
+          font, font_size, text_pos,
+          IM_COL32(255, 255, 255, static_cast<int>(std::min(1.0f, hud_alpha + 0.20f) * 255.0f)),
+          pill.label.c_str());
+    }
   }
 }
 

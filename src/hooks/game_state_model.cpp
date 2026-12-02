@@ -41,9 +41,12 @@ GameUiMode ClassifyGuestState(const GuestSnapshot& s) noexcept {
   }
 
   if (s.frontend_state != 0) {
-    // State 1 corresponds to initial frontend startup (legal/start screen transition) before
-    // the main menu opens.
-    return s.frontend_state == 1 ? GameUiMode::kStartScreen : GameUiMode::kMenu;
+    // State 1 corresponds to initial frontend startup (legal/start screen transition); states >= 4
+    // are ShowCurtain1/2 full-screen black fades or level loads when no menu widget is visible.
+    if (s.frontend_state == 1) {
+      return GameUiMode::kStartScreen;
+    }
+    return s.frontend_state >= 4 ? GameUiMode::kLoading : GameUiMode::kMenu;
   }
 
   return GameUiMode::kGameplay;
@@ -61,6 +64,8 @@ const char* GameUiModeName(GameUiMode mode) noexcept {
       return "menu";
     case GameUiMode::kGameplay:
       return "gameplay";
+    case GameUiMode::kLoading:
+      return "loading";
   }
   return "unknown";
 }
@@ -113,15 +118,15 @@ PresentAspectPlan ComputePresentAspectPlan(AspectMode mode, bool movie_playing, 
 }
 
 MenuTapAction ResolveMenuTapAction(const GuestSnapshot& s, float nx, float ny) noexcept {
-  // UIMainMenu page 0/1 presents a vertical option list (up to 6 visible slots) along the left
-  // to center band of the screen.
+  // UIMainMenu page 0 renders 5 stacked items below the Spider-Man banner (y ~ 0.568..0.703)
+  // along the left-center band (x ~ 0.23..0.45), kept Hor+-invariant vertically.
   if (s.main_menu_visible && s.main_menu_subpage < 2 && s.main_menu_item_count > 1 &&
       s.main_menu_selected >= 0) {
-    if (nx >= 0.06f && nx <= 0.76f && ny >= 0.34f && ny <= 0.90f) {
-      constexpr float kTop = 0.40f;
-      constexpr float kBottom = 0.84f;
+    if (nx >= 0.19f && nx <= 0.62f && ny >= 0.558f && ny <= 0.720f) {
+      constexpr float kTop = 0.568f;
+      constexpr float kBottom = 0.703f;
       const float t = std::clamp((ny - kTop) / (kBottom - kTop), 0.0f, 0.999f);
-      const int visible_slots = std::clamp(s.main_menu_item_count, 2, 6);
+      const int visible_slots = std::clamp(s.main_menu_item_count, 2, 5);
       const int slot =
           std::clamp(static_cast<int>(t * static_cast<float>(visible_slots)), 0, visible_slots - 1);
       const int target = std::max(0, s.main_menu_scroll_top) + slot;
@@ -133,9 +138,9 @@ MenuTapAction ResolveMenuTapAction(const GuestSnapshot& s, float nx, float ny) n
     return MenuTapAction{};
   }
 
-  // On modal dialogs / pause menus / upgrades / map where button coordinates are 3D-projected,
-  // tapping in the interactive central area confirms the highlighted item while swipes move cursor.
-  if (nx >= 0.16f && nx <= 0.84f && ny >= 0.18f && ny <= 0.84f) {
+  // On modal confirmation dialogs, tapping in the central dialog band confirms the highlighted
+  // option; dedicated D-pad, Select, Storage, Back, and Tab controls handle explicit navigation.
+  if (s.dialog_visible && nx >= 0.24f && nx <= 0.76f && ny >= 0.28f && ny <= 0.72f) {
     return MenuTapAction{
         .dpad_steps = 0,
         .send_confirm = true,

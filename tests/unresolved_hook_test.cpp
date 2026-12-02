@@ -249,13 +249,27 @@ void TestGameStateClassificationAndMenuResolution() {
 
   s.main_menu_visible = true;
   s.main_menu_subpage = 0;
-  s.main_menu_item_count = 6;
+  s.main_menu_item_count = 5;
   s.main_menu_scroll_top = 0;
-  s.main_menu_selected = 1;
+  s.main_menu_selected = 0;
   Check(ClassifyGuestState(s) == GameUiMode::kMenu, "main menu -> kMenu");
-  const MenuTapAction tap = ResolveMenuTapAction(s, 0.30f, 0.78f);
-  Check(tap.dpad_steps > 0 && tap.send_confirm, "tapping lower menu item steps down and confirms");
+  const MenuTapAction new_game_tap = ResolveMenuTapAction(s, 0.30f, 0.585f);
+  Check(new_game_tap.dpad_steps == 0 && new_game_tap.send_confirm,
+        "tapping NEW GAME confirms row 0 without stepping away");
+  s.main_menu_selected = 1;
+  const MenuTapAction tap = ResolveMenuTapAction(s, 0.30f, 0.695f);
+  Check(tap.dpad_steps == 3 && tap.send_confirm,
+        "tapping CREDITS row steps down 3 slots from row 1 and confirms");
+  const MenuTapAction miss_tap = ResolveMenuTapAction(s, 0.30f, 0.85f);
+  Check(miss_tap.dpad_steps == 0 && !miss_tap.send_confirm,
+        "tapping outside main menu rows does not misfire confirm");
   s.main_menu_visible = false;
+
+  // Loading / ShowCurtain fade states without any menu widget open -> kLoading.
+  s.frontend_state = 5;
+  Check(ClassifyGuestState(s) == GameUiMode::kLoading,
+        "frontend_state >= 4 with no menu widget classifies as kLoading");
+  s.frontend_state = 0;
 
   // PauseRoot tab classification (Missions=0, Skills=1, Options=2).
   s.pause_visible_byte = 1;

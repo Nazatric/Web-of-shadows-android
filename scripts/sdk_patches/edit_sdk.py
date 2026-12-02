@@ -334,6 +334,10 @@ def patch_android_surface_and_sdl_touch():
         "        surface_create_info.pNext = nullptr;\n        surface_create_info.flags = 0;\n"
         "        surface_create_info.window =\n"
         "            static_cast<ANativeWindow*>(android_surface.GetAndroidWindow());\n"
+        "        if (!surface_create_info.window) {\n"
+        "          REXUI_WARN(\"VulkanPresenter: Android native window is unavailable\");\n"
+        "          return SurfacePaintConnectResult::kFailureSurfaceUnusable;\n"
+        "        }\n"
         "        vulkan_surface_create_result = ifn.vkCreateAndroidSurfaceKHR(\n"
         "            instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);\n      } break;\n#endif\n"
         "#if REX_PLATFORM_WIN32\n      case gpu::Surface::kTypeIndexWin32HWND: {",
@@ -1067,8 +1071,423 @@ def patch_ui_window_size_query():
 
 
 def patch_android_sdl3_lifecycle():
-    # Deliver Android background/foreground and process termination events so touch and gamepad
-    # state reset cleanly on app switch / lock screen and surface restore triggers resize.
+    # Deliver Android background/foreground and process termination events synchronously to detach
+    # the Vulkan swapchain and VkSurfaceKHR BEFORE Android's surfaceDestroyed() frees ANativeWindow
+    # (preventing "Failed to get Vulkan surface capabilities" / BLASTBufferQueue mutex crash), and
+    # re-query the recreated ANativeWindow* on foreground/surface restore.
+    replace(
+        "include/rex/gpu/graphics_driver.h",
+        "  [[nodiscard]] virtual Result<void> SetSurface(const NativeWindow& window) {\n"
+        "    (void)window;\n"
+        "    return {};\n"
+        "  }\n",
+        "  [[nodiscard]] virtual Result<void> SetSurface(const NativeWindow& window) {\n"
+        "    (void)window;\n"
+        "    return {};\n"
+        "  }\n\n"
+        "  /** Detaches presentation from the host window surface before it becomes invalid. */\n"
+        "  virtual void SuspendSurface() {}\n\n"
+        "  /** Reattaches presentation to a recreated host window surface at the given pixel size. */\n"
+        "  [[nodiscard]] virtual Result<void> ResumeSurface(const NativeWindow& window,\n"
+        "                                                   [[maybe_unused]] u32 width,\n"
+        "                                                   [[maybe_unused]] u32 height) {\n"
+        "    return SetSurface(window);\n"
+        "  }\n",
+    )
+    replace(
+        "src/gpu/graphics_control.h",
+        "#include <rex/platform.h>\n",
+        "#include <rex/platform.h>\n"
+        "#include <rex/platform/native_window.h>\n",
+    )
+    replace(
+        "src/gpu/graphics_control.h",
+        "  virtual void OnSurfaceResized(u32 width, u32 height) = 0;\n",
+        "  virtual void OnSurfaceResized(u32 width, u32 height) = 0;\n"
+        "  virtual void OnSurfaceSuspended() = 0;\n"
+        "  virtual void OnSurfaceResumed(const NativeWindow& window, u32 width, u32 height) = 0;\n",
+    )
+    replace(
+        "src/gpu/graphics_state.h",
+        "  std::mutex resize_mutex;\n"
+        "  bool resize_pending = false;\n"
+        "  u32 width = 0;\n"
+        "  u32 height = 0;\n",
+        "  std::mutex resize_mutex;\n"
+        "  bool resize_pending = false;\n"
+        "  u32 width = 0;\n"
+        "  u32 height = 0;\n\n"
+        "  std::mutex surface_mutex;\n"
+        "  std::atomic<bool> surface_suspended{false};\n"
+        "  void* last_native_window = nullptr;\n",
+    )
+    replace(
+        "src/gpu/graphics_system.h",
+        "  void OnSurfaceResized(u32 width, u32 height) override;\n",
+        "  void OnSurfaceResized(u32 width, u32 height) override;\n"
+        "  void OnSurfaceSuspended() override;\n"
+        "  void OnSurfaceResumed(const NativeWindow& window, u32 width, u32 height) override;\n",
+    )
+    replace(
+        "src/gpu/graphics_system.cpp",
+        "void GraphicsSystem::OnSurfaceResized(u32 width, u32 height) {\n"
+        "  std::lock_guard lock(state_->resize_mutex);\n"
+        "  state_->width = width;\n"
+        "  state_->height = height;\n"
+        "  state_->resize_pending = true;\n"
+        "}\n",
+        "void GraphicsSystem::OnSurfaceResized(u32 width, u32 height) {\n"
+        "  std::lock_guard lock(state_->resize_mutex);\n"
+        "  state_->width = width;\n"
+        "  state_->height = height;\n"
+        "  state_->resize_pending = true;\n"
+        "}\n\n"
+        "void GraphicsSystem::OnSurfaceSuspended() {\n"
+        "  state_->surface_suspended.store(true, std::memory_order_release);\n"
+        "  std::lock_guard surface_lock(state_->surface_mutex);\n"
+        "  if (state_->driver != nullptr) {\n"
+        "    state_->driver->SuspendSurface();\n"
+        "  }\n"
+        "}\n\n"
+        "void GraphicsSystem::OnSurfaceResumed(const NativeWindow& window, u32 width, u32 height) {\n"
+        "  if (window.type == NativeWindow::Type::kAndroid && window.window == nullptr) {\n"
+        "    return;\n"
+        "  }\n"
+        "  {\n"
+        "    std::lock_guard surface_lock(state_->surface_mutex);\n"
+        "    if (state_->driver != nullptr) {\n"
+        "      const bool was_suspended = state_->surface_suspended.load(std::memory_order_acquire);\n"
+        "      if (!was_suspended && state_->last_native_window == nullptr) {\n"
+        "        state_->last_native_window = window.window;\n"
+        "      } else if (was_suspended ||\n"
+        "                 (window.window != nullptr && window.window != state_->last_native_window)) {\n"
+        "        if (auto resumed = state_->driver->ResumeSurface(window, width, height); !resumed) {\n"
+        "          REXGPU_WARN(\"gpu: failed to resume surface, {}\", resumed.error().message);\n"
+        "          return;\n"
+        "        }\n"
+        "        state_->last_native_window = window.window;\n"
+        "        state_->surface_suspended.store(false, std::memory_order_release);\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "  if (width > 0 && height > 0) {\n"
+        "    OnSurfaceResized(width, height);\n"
+        "  }\n"
+        "}\n",
+    )
+    replace(
+        "src/gpu/present_thread.cpp",
+        "    if (resize) {\n"
+        "      driver->ResizeSurface(new_width, new_height);\n"
+        "    }\n\n"
+        "    if (!driver->BeginPresent()) {\n"
+        "      SleepUntil(std::chrono::steady_clock::now() + kSkipDelay, stop);\n"
+        "      continue;\n"
+        "    }\n"
+        "    {\n"
+        "      std::lock_guard lock(hook_mutex);\n"
+        "      if (overlay_hook) {\n"
+        "        overlay_hook(*driver);\n"
+        "      }\n"
+        "    }\n"
+        "    driver->EndPresent();\n",
+        "    if (surface_suspended.load(std::memory_order_acquire)) {\n"
+        "      SleepUntil(std::chrono::steady_clock::now() + kSkipDelay, stop);\n"
+        "      continue;\n"
+        "    }\n\n"
+        "    bool presenting = false;\n"
+        "    {\n"
+        "      // Hold surface_mutex only around driver surface calls (never across overlay_hook,\n"
+        "      // which calls UISystem::RunSynchronous and could deadlock a synchronous pause).\n"
+        "      std::lock_guard surface_lock(surface_mutex);\n"
+        "      if (!surface_suspended.load(std::memory_order_acquire)) {\n"
+        "        if (resize) {\n"
+        "          driver->ResizeSurface(new_width, new_height);\n"
+        "        }\n"
+        "        presenting = driver->BeginPresent();\n"
+        "      }\n"
+        "    }\n"
+        "    if (!presenting) {\n"
+        "      SleepUntil(std::chrono::steady_clock::now() + kSkipDelay, stop);\n"
+        "      continue;\n"
+        "    }\n"
+        "    {\n"
+        "      std::lock_guard lock(hook_mutex);\n"
+        "      if (overlay_hook) {\n"
+        "        overlay_hook(*driver);\n"
+        "      }\n"
+        "    }\n"
+        "    {\n"
+        "      std::lock_guard surface_lock(surface_mutex);\n"
+        "      driver->EndPresent();\n"
+        "    }\n",
+    )
+    replace(
+        "src/gpu/xenos/host/xenos_presentation.h",
+        "  void Present();\n",
+        "  void Present();\n"
+        "  void Detach();\n"
+        "  bool Resume(const NativeWindow& window, u32 width, u32 height);\n"
+        "  bool IsSuspended() const { return suspended_; }\n",
+    )
+    replace(
+        "src/gpu/xenos/host/xenos_presentation.h",
+        "  NativeSurface surface_;\n",
+        "  std::unique_ptr<NativeSurface> surface_;\n"
+        "  bool suspended_ = false;\n",
+    )
+    replace(
+        "src/gpu/xenos/host/xenos_presentation.cpp",
+        "XenosPresentation::XenosPresentation(const NativeWindow& window) : surface_(window) {}\n",
+        "XenosPresentation::XenosPresentation(const NativeWindow& window)\n"
+        "    : surface_(std::make_unique<NativeSurface>(window)) {}\n",
+    )
+    replace(
+        "src/gpu/xenos/host/xenos_presentation.cpp",
+        "XenosPresentation::~XenosPresentation() {\n"
+        "  if (presenter_) {\n"
+        "    presenter_->RemoveOverlayLayer(this);\n"
+        "    presenter_->Attach(nullptr, nullptr);\n"
+        "  }\n",
+        "XenosPresentation::~XenosPresentation() {\n"
+        "  Detach();\n"
+        "  if (presenter_) {\n"
+        "    presenter_->RemoveOverlayLayer(this);\n"
+        "  }\n",
+    )
+    replace(
+        "src/gpu/xenos/host/xenos_presentation.cpp",
+        "void XenosPresentation::Resize(u32 width, u32 height) {\n"
+        "  surface_.SetSize(width, height);\n"
+        "  if (attached_) {\n"
+        "    presenter_->OnSurfaceResize();\n"
+        "  }\n"
+        "}\n\n"
+        "bool XenosPresentation::ConnectToWindow() {\n"
+        "  u32 width = 0;\n"
+        "  u32 height = 0;\n"
+        "  if (!surface_.GetSize(width, height)) {\n"
+        "    return false;\n"
+        "  }\n"
+        "  if (!attached_) {\n"
+        "    attached_ = presenter_->Attach(this, &surface_);\n"
+        "  }\n"
+        "  return attached_;\n"
+        "}\n\n"
+        "void XenosPresentation::SetOverlays(ImDrawData& draw_data) {\n"
+        "  overlay_->UpdateTextures(draw_data);\n"
+        "  draw_data_ = &draw_data;\n"
+        "}\n\n"
+        "void XenosPresentation::Present() {\n"
+        "  presenter_->Paint(true);\n"
+        "  draw_data_ = nullptr;\n"
+        "}\n",
+        "void XenosPresentation::Detach() {\n"
+        "  suspended_ = true;\n"
+        "  draw_data_ = nullptr;\n"
+        "  if (attached_ && presenter_) {\n"
+        "    presenter_->Attach(nullptr, nullptr);\n"
+        "    attached_ = false;\n"
+        "  }\n"
+        "}\n\n"
+        "bool XenosPresentation::Resume(const NativeWindow& window, u32 width, u32 height) {\n"
+        "  Detach();\n"
+        "  surface_ = std::make_unique<NativeSurface>(window);\n"
+        "  if (width > 0 && height > 0) {\n"
+        "    surface_->SetSize(width, height);\n"
+        "  }\n"
+        "  if (window.type == NativeWindow::Type::kAndroid && window.window == nullptr) {\n"
+        "    suspended_ = true;\n"
+        "    return false;\n"
+        "  }\n"
+        "  suspended_ = false;\n"
+        "  return ConnectToWindow();\n"
+        "}\n\n"
+        "void XenosPresentation::Resize(u32 width, u32 height) {\n"
+        "  if (!surface_) {\n"
+        "    return;\n"
+        "  }\n"
+        "  surface_->SetSize(width, height);\n"
+        "  if (!suspended_ && attached_) {\n"
+        "    presenter_->OnSurfaceResize();\n"
+        "  }\n"
+        "}\n\n"
+        "bool XenosPresentation::ConnectToWindow() {\n"
+        "  if (suspended_ || !surface_ || !presenter_) {\n"
+        "    return false;\n"
+        "  }\n"
+        "  u32 width = 0;\n"
+        "  u32 height = 0;\n"
+        "  if (!surface_->GetSize(width, height) || width == 0 || height == 0) {\n"
+        "    return false;\n"
+        "  }\n"
+        "  if (!attached_) {\n"
+        "    attached_ = presenter_->Attach(this, surface_.get());\n"
+        "  }\n"
+        "  return attached_;\n"
+        "}\n\n"
+        "void XenosPresentation::SetOverlays(ImDrawData& draw_data) {\n"
+        "  overlay_->UpdateTextures(draw_data);\n"
+        "  draw_data_ = &draw_data;\n"
+        "}\n\n"
+        "void XenosPresentation::Present() {\n"
+        "  if (!suspended_ && attached_ && presenter_) {\n"
+        "    presenter_->Paint(true);\n"
+        "  }\n"
+        "  draw_data_ = nullptr;\n"
+        "}\n",
+    )
+    replace(
+        "src/gpu/xenos/xenos_graphics_driver_base.h",
+        "  [[nodiscard]] Result<void> SetSurface(const NativeWindow& window) override;\n",
+        "  [[nodiscard]] Result<void> SetSurface(const NativeWindow& window) override;\n"
+        "  void SuspendSurface() override;\n"
+        "  [[nodiscard]] Result<void> ResumeSurface(const NativeWindow& window, u32 width,\n"
+        "                                           u32 height) override;\n",
+    )
+    replace(
+        "src/gpu/xenos/xenos_graphics_driver_base.cpp",
+        "void XenosGraphicsDriverBase::ResizeSurface(u32 width, u32 height) {\n",
+        "void XenosGraphicsDriverBase::SuspendSurface() {\n"
+        "  if (presentation_) {\n"
+        "    presentation_->Detach();\n"
+        "  }\n"
+        "}\n\n"
+        "Result<void> XenosGraphicsDriverBase::ResumeSurface(const NativeWindow& window, u32 width,\n"
+        "                                                    u32 height) {\n"
+        "  if (!presentation_) {\n"
+        "    return SetSurface(window);\n"
+        "  }\n"
+        "  (void)presentation_->Resume(window, width, height);\n"
+        "  return Ok();\n"
+        "}\n\n"
+        "void XenosGraphicsDriverBase::ResizeSurface(u32 width, u32 height) {\n",
+    )
+    replace(
+        "src/gpu/xenos/host/vulkan/vulkan_presenter.cpp",
+        "    if (paint_context_.swapchain == VK_NULL_HANDLE) {\n"
+        "      paint_context_.DestroySwapchainAndVulkanSurface();\n"
+        "    }\n",
+        "    if (paint_context_.swapchain == VK_NULL_HANDLE) {\n"
+        "      paint_context_.DestroySwapchainAndVulkanSurface();\n"
+        "      if (surface_unusable) {\n"
+        "        return SurfacePaintConnectResult::kFailureSurfaceUnusable;\n"
+        "      }\n"
+        "    }\n",
+    )
+    replace(
+        "src/gpu/xenos/host/vulkan/vulkan_presenter.cpp",
+        "  if (ifn.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface,\n"
+        "                                                    &surface_capabilities) != VK_SUCCESS) {\n"
+        "    REXUI_ERROR(\"VulkanPresenter: Failed to get Vulkan surface capabilities\");\n"
+        "    return VK_NULL_HANDLE;\n"
+        "  }\n",
+        "  VkResult surface_caps_result = ifn.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(\n"
+        "      physical_device, surface, &surface_capabilities);\n"
+        "  if (surface_caps_result != VK_SUCCESS) {\n"
+        "    if (surface_caps_result == VK_ERROR_SURFACE_LOST_KHR) {\n"
+        "      ui_surface_unusable_out = true;\n"
+        "    }\n"
+        "    REXUI_ERROR(\"VulkanPresenter: Failed to get Vulkan surface capabilities\");\n"
+        "    return VK_NULL_HANDLE;\n"
+        "  }\n",
+    )
+    replace(
+        "src/gpu/xenos/host/vulkan/vulkan_presenter.cpp",
+        "    case VK_ERROR_OUT_OF_DATE_KHR:\n"
+        "    case VK_ERROR_SURFACE_LOST_KHR:\n"
+        "    case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT:\n"
+        "      // Not an error, as this may occur normally while resizing on some platforms.\n"
+        "      REXUI_INFO(\n"
+        "          \"VulkanPresenter: Presentation to the swapchain image has been \"\n"
+        "          \"dropped as the swapchain or the surface has become outdated\");\n"
+        "      return PaintResult::kNotPresentedConnectionOutdated;\n",
+        "    case VK_ERROR_OUT_OF_DATE_KHR:\n"
+        "    case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT:\n"
+        "      // Not an error, as this may occur normally while resizing on some platforms.\n"
+        "      REXUI_INFO(\n"
+        "          \"VulkanPresenter: Presentation to the swapchain image has been \"\n"
+        "          \"dropped as the swapchain or the surface has become outdated\");\n"
+        "      return PaintResult::kNotPresentedConnectionOutdated;\n"
+        "    case VK_ERROR_SURFACE_LOST_KHR:\n"
+        "      REXUI_INFO(\n"
+        "          \"VulkanPresenter: Presentation surface was lost, dropping swapchain and \"\n"
+        "          \"surface\");\n"
+        "      paint_context_.DestroySwapchainAndVulkanSurface();\n"
+        "      return PaintResult::kNotPresentedConnectionOutdated;\n",
+        count=2,
+    )
+    replace(
+        "include/rex/ui/ui_driver.h",
+        "#include <rex/ui/window.h>\n",
+        "#include <rex/ui/window.h>\n"
+        "#include <rex/utility.h>\n",
+    )
+    replace(
+        "include/rex/ui/ui_driver.h",
+        "  virtual void SetClipboardText(std::string_view text) = 0;\n",
+        "  virtual void SetClipboardText(std::string_view text) = 0;\n\n"
+        "  /**\n"
+        "   * Registers an immediate lifecycle watch invoked synchronously as OS background or window\n"
+        "   * destruction events arrive (may be called on a platform thread).\n"
+        "   */\n"
+        "  virtual void SetLifecycleWatch(MoveOnlyFunction<void(UIEvent::Type)> watch) {\n"
+        "    (void)watch;\n"
+        "  }\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.h",
+        "  void SetClipboardText(std::string_view text) override;\n",
+        "  void SetClipboardText(std::string_view text) override;\n"
+        "  void SetLifecycleWatch(MoveOnlyFunction<void(UIEvent::Type)> watch) override;\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
+        "#include <format>\n#include <string>\n#include <thread>\n",
+        "#include <format>\n#include <mutex>\n#include <string>\n#include <thread>\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
+        "  std::thread::id main_thread;\n  IUIEventListener* listener = nullptr;\n",
+        "  std::thread::id main_thread;\n  IUIEventListener* listener = nullptr;\n"
+        "  std::mutex lifecycle_watch_mutex;\n"
+        "  MoveOnlyFunction<void(UIEvent::Type)> lifecycle_watch;\n\n"
+        "  static bool SDLCALL EventWatch(void* userdata, SDL_Event* event) {\n"
+        "    if (!userdata || !event) {\n"
+        "      return true;\n"
+        "    }\n"
+        "    auto* s = static_cast<State*>(userdata);\n"
+        "    const auto type = event->type;\n"
+        "    if (type == SDL_EVENT_WILL_ENTER_BACKGROUND ||\n"
+        "        type == SDL_EVENT_DID_ENTER_BACKGROUND ||\n"
+        "        type == SDL_EVENT_TERMINATING ||\n"
+        "        (type == SDL_EVENT_WINDOW_DESTROYED && s->window_id != 0 &&\n"
+        "         event->window.windowID == s->window_id)) {\n"
+        "      std::lock_guard watch_lock(s->lifecycle_watch_mutex);\n"
+        "      if (s->lifecycle_watch) {\n"
+        "        s->lifecycle_watch(type == SDL_EVENT_TERMINATING ? UIEvent::Type::kClose\n"
+        "                                                         : UIEvent::Type::kMinimized);\n"
+        "      }\n"
+        "    }\n"
+        "    return true;\n"
+        "  }\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
+        "      case SDL_EVENT_WINDOW_RESTORED: {\n"
+        "        UIEvent e(UIEvent::Type::kRestored);\n"
+        "        Deliver(e);\n"
+        "        break;\n"
+        "      }\n",
+        "#if REX_PLATFORM_ANDROID\n"
+        "      case SDL_EVENT_WINDOW_EXPOSED:\n"
+        "#endif\n"
+        "      case SDL_EVENT_WINDOW_RESTORED: {\n"
+        "        UIEvent e(UIEvent::Type::kRestored);\n"
+        "        Deliver(e);\n"
+        "        break;\n"
+        "      }\n",
+    )
     replace(
         "src/ui/sdl3/sdl3_ui_driver.cpp",
         "      case SDL_EVENT_QUIT: {\n"
@@ -1102,6 +1521,192 @@ def patch_android_sdl3_lifecycle():
         "        Deliver(resized);\n"
         "        break;\n"
         "      }\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
+        "  s.window_id = SDL_GetWindowID(s.window);\n"
+        "  s.fullscreen = config.fullscreen;\n",
+        "  s.window_id = SDL_GetWindowID(s.window);\n"
+        "  if (!s.event_watch) {\n"
+        "    s.event_watch = SDL_AddEventWatch(&State::EventWatch, &s);\n"
+        "  }\n"
+        "  s.fullscreen = config.fullscreen;\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
+        "void SDL3UIDriver::CloseUIWindow() {\n  State& s = *state_;\n",
+        "void SDL3UIDriver::CloseUIWindow() {\n"
+        "  State& s = *state_;\n"
+        "  if (s.event_watch) {\n"
+        "    SDL_RemoveEventWatch(&State::EventWatch, &s);\n"
+        "    s.event_watch = false;\n"
+        "  }\n"
+        "  {\n"
+        "    std::lock_guard watch_lock(s.lifecycle_watch_mutex);\n"
+        "    if (s.window && s.lifecycle_watch) {\n"
+        "      s.lifecycle_watch(UIEvent::Type::kClose);\n"
+        "    }\n"
+        "  }\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
+        "void SDL3UIDriver::SetClipboardText(std::string_view text) {\n"
+        "  SDL_SetClipboardText(std::string(text).c_str());\n"
+        "}\n",
+        "void SDL3UIDriver::SetClipboardText(std::string_view text) {\n"
+        "  SDL_SetClipboardText(std::string(text).c_str());\n"
+        "}\n\n"
+        "void SDL3UIDriver::SetLifecycleWatch(MoveOnlyFunction<void(UIEvent::Type)> watch) {\n"
+        "  std::lock_guard watch_lock(state_->lifecycle_watch_mutex);\n"
+        "  state_->lifecycle_watch = std::move(watch);\n"
+        "}\n",
+    )
+    replace(
+        "src/ui/ui_control.h",
+        "  virtual void SetResizeHandler(MoveOnlyFunction<void(u32, u32)> handler) = 0;\n",
+        "  virtual void SetResizeHandler(MoveOnlyFunction<void(u32, u32)> handler) = 0;\n"
+        "  virtual void SetSuspendHandler(MoveOnlyFunction<void()> handler) = 0;\n"
+        "  virtual void SetRestoreHandler(MoveOnlyFunction<void(u32, u32)> handler) = 0;\n",
+    )
+    replace(
+        "src/ui/ui_state.h",
+        "  MoveOnlyFunction<void(u32, u32)> resize_handler;\n",
+        "  MoveOnlyFunction<void(u32, u32)> resize_handler;\n"
+        "  MoveOnlyFunction<void()> suspend_handler;\n"
+        "  MoveOnlyFunction<void(u32, u32)> restore_handler;\n",
+    )
+    replace(
+        "src/ui/ui_system.h",
+        "  void SetResizeHandler(MoveOnlyFunction<void(u32, u32)> handler) override;\n",
+        "  void SetResizeHandler(MoveOnlyFunction<void(u32, u32)> handler) override;\n"
+        "  void SetSuspendHandler(MoveOnlyFunction<void()> handler) override;\n"
+        "  void SetRestoreHandler(MoveOnlyFunction<void(u32, u32)> handler) override;\n",
+    )
+    replace(
+        "src/ui/ui_system.cpp",
+        "  if (!s.headless.load()) {\n    s.OpenWindow();\n  }\n",
+        "  if (ui_driver && !s.headless.load()) {\n"
+        "    ui_driver->SetLifecycleWatch([this](ui::UIEvent::Type type) {\n"
+        "      if ((type == ui::UIEvent::Type::kMinimized || type == ui::UIEvent::Type::kClose) &&\n"
+        "          state_->suspend_handler) {\n"
+        "        state_->suspend_handler();\n"
+        "      }\n"
+        "    });\n"
+        "  }\n"
+        "  if (!s.headless.load()) {\n    s.OpenWindow();\n  }\n",
+    )
+    replace(
+        "src/ui/ui_system.cpp",
+        "  s.CloseWindow();\n  s.ExecutePosts();\n",
+        "  if (s.driver) {\n"
+        "    s.driver->SetLifecycleWatch({});\n"
+        "  }\n"
+        "  s.CloseWindow();\n  s.ExecutePosts();\n",
+    )
+    replace(
+        "src/ui/ui_event.cpp",
+        "    case Type::kResize: {\n"
+        "      const ui::WindowSize size = driver->GetWindowSize();\n"
+        "      window_width = size.width_px;\n"
+        "      window_height = size.height_px;\n"
+        "      content_scale = driver->GetContentScale();\n"
+        "      break;\n"
+        "    }\n",
+        "    case Type::kResize:\n"
+        "    case Type::kRestored: {\n"
+        "      const ui::WindowSize size = driver->GetWindowSize();\n"
+        "      window_width = size.width_px;\n"
+        "      window_height = size.height_px;\n"
+        "      content_scale = driver->GetContentScale();\n"
+        "      break;\n"
+        "    }\n",
+    )
+    replace(
+        "src/ui/ui_event.cpp",
+        "    case Type::kResize: {\n"
+        "      if (resize_handler) {\n"
+        "        resize_handler(window_width, window_height);\n"
+        "      }\n"
+        "      if (input) {\n"
+        "        InputEvent resized{\n"
+        "            .type = InputEvent::Type::kResize, .width = window_width, .height = window_height};\n"
+        "        input->OnInputEvent(resized);\n"
+        "      }\n"
+        "      break;\n"
+        "    }\n",
+        "    case Type::kMinimized: {\n"
+        "      if (suspend_handler) {\n"
+        "        suspend_handler();\n"
+        "      }\n"
+        "      break;\n"
+        "    }\n"
+        "    case Type::kRestored: {\n"
+        "      if (restore_handler) {\n"
+        "        restore_handler(window_width, window_height);\n"
+        "      }\n"
+        "      break;\n"
+        "    }\n"
+        "    case Type::kResize: {\n"
+        "      if (restore_handler) {\n"
+        "        restore_handler(window_width, window_height);\n"
+        "      } else if (resize_handler) {\n"
+        "        resize_handler(window_width, window_height);\n"
+        "      }\n"
+        "      if (input) {\n"
+        "        InputEvent resized{\n"
+        "            .type = InputEvent::Type::kResize, .width = window_width, .height = window_height};\n"
+        "        input->OnInputEvent(resized);\n"
+        "      }\n"
+        "      break;\n"
+        "    }\n",
+    )
+    replace(
+        "src/ui/ui_event.cpp",
+        "void UISystem::SetResizeHandler(MoveOnlyFunction<void(u32, u32)> handler) {\n"
+        "  state_->resize_handler = std::move(handler);\n"
+        "}\n",
+        "void UISystem::SetResizeHandler(MoveOnlyFunction<void(u32, u32)> handler) {\n"
+        "  state_->resize_handler = std::move(handler);\n"
+        "}\n\n"
+        "void UISystem::SetSuspendHandler(MoveOnlyFunction<void()> handler) {\n"
+        "  state_->suspend_handler = std::move(handler);\n"
+        "}\n\n"
+        "void UISystem::SetRestoreHandler(MoveOnlyFunction<void(u32, u32)> handler) {\n"
+        "  state_->restore_handler = std::move(handler);\n"
+        "}\n",
+    )
+    replace(
+        "src/app/app.cpp",
+        "    state.ui_control->SetResizeHandler([graphics = state.graphics_control](u32 width, u32 height) {\n"
+        "      graphics->OnSurfaceResized(width, height);\n"
+        "    });\n",
+        "    state.ui_control->SetResizeHandler([graphics = state.graphics_control](u32 width, u32 height) {\n"
+        "      graphics->OnSurfaceResized(width, height);\n"
+        "    });\n"
+        "    state.ui_control->SetSuspendHandler([graphics = state.graphics_control] {\n"
+        "      graphics->OnSurfaceSuspended();\n"
+        "    });\n"
+        "    state.ui_control->SetRestoreHandler(\n"
+        "        [ui = state.ui, graphics = state.graphics_control](u32 width, u32 height) {\n"
+        "          if (auto win = ui->GetNativeWindow()) {\n"
+        "            graphics->OnSurfaceResumed(*win, width, height);\n"
+        "          }\n"
+        "        });\n",
+    )
+    replace(
+        "src/app/app.cpp",
+        "  if (state.ui_control) {\n"
+        "    state.ui_control->SetCloseHandler({});\n"
+        "    state.ui_control->SetResizeHandler({});\n"
+        "    state.ui_control->BeginStop();\n"
+        "  }\n",
+        "  if (state.ui_control) {\n"
+        "    state.ui_control->SetCloseHandler({});\n"
+        "    state.ui_control->SetResizeHandler({});\n"
+        "    state.ui_control->SetSuspendHandler({});\n"
+        "    state.ui_control->SetRestoreHandler({});\n"
+        "    state.ui_control->BeginStop();\n"
+        "  }\n",
     )
 
 

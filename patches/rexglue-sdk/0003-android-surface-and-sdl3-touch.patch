@@ -54,7 +54,7 @@ index 00cbec2..ad84731 100644
    void* GetHINSTANCE() const;
  
 diff --git a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
-index 5645de1..fe47ce0 100644
+index 5645de1..3b86f1e 100644
 --- a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
 +++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
 @@ -30,6 +30,9 @@
@@ -79,7 +79,7 @@ index 5645de1..fe47ce0 100644
  #if REX_PLATFORM_WIN32
    if (instance_extensions.ext_KHR_win32_surface) {
      type_flags |= gpu::Surface::kTypeFlagWin32HWND;
-@@ -319,6 +327,19 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
+@@ -319,6 +327,23 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
              instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
        } break;
  #endif
@@ -92,6 +92,10 @@ index 5645de1..fe47ce0 100644
 +        surface_create_info.flags = 0;
 +        surface_create_info.window =
 +            static_cast<ANativeWindow*>(android_surface.GetAndroidWindow());
++        if (!surface_create_info.window) {
++          REXUI_WARN("VulkanPresenter: Android native window is unavailable");
++          return SurfacePaintConnectResult::kFailureSurfaceUnusable;
++        }
 +        vulkan_surface_create_result = ifn.vkCreateAndroidSurfaceKHR(
 +            instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
 +      } break;

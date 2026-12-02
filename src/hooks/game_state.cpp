@@ -190,7 +190,7 @@ GuestSnapshot SampleGuestSnapshot(const rex::kernel::GuestMemory& mem) noexcept 
         s.main_menu_selected = *sel;
       }
       s.main_menu_scroll_top = 0;
-      s.main_menu_item_count = (s.main_menu_subpage == 0) ? 6 : 0;
+      s.main_menu_item_count = (s.main_menu_subpage == 0) ? 5 : 0;
     }
   }
 
