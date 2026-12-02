@@ -38,11 +38,6 @@ float ClampedToZone(float value, float lo, float hi, float center) {
   return std::clamp(value, lo, hi);
 }
 
-// Keep the top-left "..." toolbar handle unobstructed by context UI taps.
-bool IsInToolbarHandleZone(float nx, float ny) {
-  return nx < 0.09f && ny < 0.14f;
-}
-
 bool PillContains(const UiPill& p, float nx, float ny) {
   const float pad_x = std::max(0.01f, p.nw * 0.55f);
   const float pad_y = std::max(0.015f, p.nh * 0.65f);
@@ -107,6 +102,46 @@ void ControlState::SetEnabled(bool enabled) {
     pulses_.clear();
     pulse_end_ms_ = 0;
   }
+}
+
+void ControlState::SetEditingLayout(bool editing) {
+  std::lock_guard lock(mutex_);
+  if (editing_layout_ != editing) {
+    editing_layout_ = editing;
+    ClearActiveTouchesLocked();
+    pulses_.clear();
+    pulse_end_ms_ = 0;
+  }
+}
+
+void ControlState::SetUiBlockerRect(float nx0, float ny0, float nx1, float ny1) {
+  std::lock_guard lock(mutex_);
+  if (nx1 <= nx0 || ny1 <= ny0) {
+    ui_blocker_ = Zone{};
+    return;
+  }
+  ui_blocker_ = Zone{std::clamp(nx0, 0.0f, 1.0f), std::clamp(ny0, 0.0f, 1.0f),
+                     std::clamp(nx1, 0.0f, 1.0f), std::clamp(ny1, 0.0f, 1.0f)};
+}
+
+void ControlState::SetStickDeadzone(float deadzone) {
+  std::lock_guard lock(mutex_);
+  stick_deadzone_ = std::clamp(deadzone, 0.05f, 0.40f);
+}
+
+float ControlState::GetStickDeadzone() const {
+  std::lock_guard lock(mutex_);
+  return stick_deadzone_;
+}
+
+void ControlState::SetCameraSensitivity(float sensitivity) {
+  std::lock_guard lock(mutex_);
+  camera_sensitivity_ = std::clamp(sensitivity, 0.40f, 2.50f);
+}
+
+float ControlState::GetCameraSensitivity() const {
+  std::lock_guard lock(mutex_);
+  return camera_sensitivity_;
 }
 
 void ControlState::SetUiContext(wos::hooks::GameUiMode mode,
@@ -184,10 +219,8 @@ std::vector<UiPill> ControlState::BuildUiPillsLocked(int64_t now_ms) const {
           0.34f, 0.085f);
       break;
     case wos::hooks::GameUiMode::kMenu:
-      add("ui_menu_tab_prev", "< Tab", "icon_button_l", kLeftShoulder, 0.22f, 0.085f, 0.13f,
-          0.075f);
-      add("ui_menu_tab_next", "Tab >", "icon_button_r", kRightShoulder, 0.37f, 0.085f, 0.13f,
-          0.075f);
+      add("ui_menu_tab_prev", "< Tab", "icon_prev", kLeftShoulder, 0.22f, 0.085f, 0.13f, 0.075f);
+      add("ui_menu_tab_next", "Tab >", "icon_next", kRightShoulder, 0.37f, 0.085f, 0.13f, 0.075f);
       add("ui_menu_back", "Back", "icon_back", kB, 0.80f, 0.085f, 0.14f, 0.075f);
       add("ui_menu_confirm", "Confirm", "icon_checkmark", kA, 0.92f, 0.90f, 0.13f, 0.085f);
       break;
@@ -247,35 +280,44 @@ void ControlState::SetWindowSize(float width, float height) {
 
 void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t now_ms) {
   std::lock_guard lock(mutex_);
-  if (!enabled_ || pointer_id == UINT32_MAX || width_ <= 0.0f || height_ <= 0.0f) {
+  if (!enabled_ || editing_layout_ || pointer_id == UINT32_MAX || width_ <= 0.0f ||
+      height_ <= 0.0f) {
+    return;
+  }
+
+  const float nx = std::clamp(x / width_, 0.0f, 1.0f);
+  const float ny = std::clamp(y / height_, 0.0f, 1.0f);
+  if (!ui_blocker_.Empty() && ui_blocker_.Contains(nx, ny)) {
+    UiPointer blocked;
+    blocked.down_x = x;
+    blocked.down_y = y;
+    blocked.last_step_x = x;
+    blocked.last_step_y = y;
+    blocked.blocked_by_overlay = true;
+    ui_active_.emplace(pointer_id, std::move(blocked));
     return;
   }
 
   if (ui_mode_ != wos::hooks::GameUiMode::kGameplay) {
     ui_active_.erase(pointer_id);
-    const float nx = std::clamp(x / width_, 0.0f, 1.0f);
-    const float ny = std::clamp(y / height_, 0.0f, 1.0f);
     UiPointer ptr;
     ptr.down_x = x;
     ptr.down_y = y;
     ptr.last_step_x = x;
     ptr.last_step_y = y;
-    ptr.in_handle = IsInToolbarHandleZone(nx, ny);
-    if (!ptr.in_handle) {
-      const auto pills = BuildUiPillsLocked(now_ms);
-      for (const UiPill& p : pills) {
-        if (PillContains(p, nx, ny)) {
-          ptr.pill_id = p.id;
-          ptr.pill_button = p.button;
-          ++presses_[p.id];
-          break;
-        }
+    const auto pills = BuildUiPillsLocked(now_ms);
+    for (const UiPill& p : pills) {
+      if (PillContains(p, nx, ny)) {
+        ptr.pill_id = p.id;
+        ptr.pill_button = p.button;
+        ++presses_[p.id];
+        break;
       }
-      if (ui_mode_ == wos::hooks::GameUiMode::kCutscene && ptr.pill_id.empty()) {
-        // First tap reveals cutscene controls without immediately skipping.
-        cutscene_controls_until_ms_ = now_ms + kCutsceneRevealMs;
-        ptr.pill_id = "cutscene_reveal";
-      }
+    }
+    if (ui_mode_ == wos::hooks::GameUiMode::kCutscene && ptr.pill_id.empty()) {
+      // First tap reveals cutscene controls without immediately skipping.
+      cutscene_controls_until_ms_ = now_ms + kCutsceneRevealMs;
+      ptr.pill_id = "cutscene_reveal";
     }
     ui_active_.emplace(pointer_id, std::move(ptr));
     return;
@@ -313,9 +355,12 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t no
 
 void ControlState::PointerMove(uint32_t pointer_id, float x, float y, int64_t now_ms) {
   std::lock_guard lock(mutex_);
+  if (editing_layout_) {
+    return;
+  }
   if (ui_mode_ == wos::hooks::GameUiMode::kMenu) {
     const auto uit = ui_active_.find(pointer_id);
-    if (uit == ui_active_.end() || uit->second.in_handle || !uit->second.pill_id.empty()) {
+    if (uit == ui_active_.end() || uit->second.blocked_by_overlay || !uit->second.pill_id.empty()) {
       return;
     }
     UiPointer& ptr = uit->second;
@@ -350,6 +395,10 @@ void ControlState::PointerMove(uint32_t pointer_id, float x, float y, int64_t no
   const int index = StickIndex(*c);
   float dx = (x - a.center_x) / a.radius;
   float dy = (y - a.center_y) / a.radius;
+  if (index == kRightStick) {
+    dx *= camera_sensitivity_;
+    dy *= camera_sensitivity_;
+  }
   const float len = Length(dx, dy);
   if (len > 1.0f) {
     dx /= len;
@@ -363,6 +412,9 @@ void ControlState::PointerUp(uint32_t pointer_id, int64_t now_ms) {
   if (const auto uit = ui_active_.find(pointer_id); uit != ui_active_.end()) {
     const UiPointer ptr = uit->second;
     ui_active_.erase(uit);
+    if (ptr.blocked_by_overlay) {
+      return;
+    }
     if (!ptr.pill_id.empty()) {
       auto p = presses_.find(ptr.pill_id);
       if (p != presses_.end() && --p->second <= 0) {
@@ -384,7 +436,7 @@ void ControlState::PointerUp(uint32_t pointer_id, int64_t now_ms) {
       }
       return;
     }
-    if (ptr.in_handle || width_ <= 0.0f || height_ <= 0.0f) {
+    if (width_ <= 0.0f || height_ <= 0.0f) {
       return;
     }
     const float nx = std::clamp(ptr.down_x / width_, 0.0f, 1.0f);
@@ -452,7 +504,7 @@ std::string ControlState::PointerTarget(uint32_t pointer_id) const {
 PadState ControlState::ReadAt(int64_t now_ms) const {
   std::lock_guard lock(mutex_);
   PadState out;
-  if (!enabled_) {
+  if (!enabled_ || editing_layout_) {
     return out;
   }
   PumpPulsesLocked(now_ms);
@@ -488,13 +540,14 @@ PadState ControlState::ReadAt(int64_t now_ms) const {
   if (ui_mode_ != wos::hooks::GameUiMode::kGameplay) {
     return out;
   }
-  auto axis = [](float v) {
+  const float dz = std::clamp(stick_deadzone_, 0.01f, 0.90f);
+  auto axis = [dz](float v) {
     // Deadzone, then rescale the remaining travel onto the full range.
     const float magnitude = std::abs(v);
-    if (magnitude < kStickDeadzone) {
+    if (magnitude < dz) {
       return static_cast<int16_t>(0);
     }
-    const float rescaled = (magnitude - kStickDeadzone) / (1.0f - kStickDeadzone);
+    const float rescaled = (magnitude - dz) / (1.0f - dz);
     return static_cast<int16_t>(std::clamp(std::copysign(rescaled, v) * 32767.0f, -32768.0f, 32767.0f));
   };
   out.thumb_lx = axis(sticks_[kLeftStick].dx);

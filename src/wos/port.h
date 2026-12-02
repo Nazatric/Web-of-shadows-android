@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <rex/cli.h>
+#include <rex/gpu/graphics_system.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/module.h>
 #include <rex/settings_registry.h>
@@ -34,8 +35,9 @@ class Port final {
   [[nodiscard]] rex::Result<void> Action(const rex::CLIActionHit& hit);
   /** App::OnRegisterModules: adds the touch code module. */
   void RegisterModules(std::vector<rex::IModule*>& modules);
-  /** App::OnInit: adds the overlay and its listener. The window is open. */
-  [[nodiscard]] rex::Result<void> Init(rex::ui::IUISystem& ui);
+  /** App::OnInit: adds the overlay, font, and listener. The window is open. */
+  [[nodiscard]] rex::Result<void> Init(rex::ui::IUISystem& ui,
+                                       rex::gpu::IGraphicsSystem* graphics = nullptr);
   /** TitleApp::OnTitleLaunch: after the title loaded, before it runs. */
   [[nodiscard]] rex::Result<void> TitleLaunch(rex::kernel::TitleRuntime& title);
   /** App::OnShutdown. */

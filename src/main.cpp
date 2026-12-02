@@ -44,7 +44,7 @@ class WoSApp final : public rex::app::TitleApp {
   }
   [[nodiscard]] rex::Result<void> OnInit() override {
     rex::ui::IUISystem* ui = FindUI();
-    return ui ? port_.Init(*ui) : rex::Ok();
+    return ui ? port_.Init(*ui, &GetGraphics()) : rex::Ok();
   }
   [[nodiscard]] rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     return port_.TitleLaunch(title);

@@ -20,6 +20,9 @@ class TouchSettings final : public rex::SettingOwner {
               "Adapt touch controls to game state (Start Screen, Menu, Cutscene, Gameplay)");
   REX_SETTING(rex::f64, opacity, 0.78, "Touch control opacity", rex::Range{0.05, 1.0});
   REX_SETTING(rex::f64, scale, 1.0, "Touch control size multiplier", rex::Range{0.5, 2.5});
+  REX_SETTING(rex::f64, deadzone, 0.18, "Thumbstick center deadzone", rex::Range{0.05, 0.40});
+  REX_SETTING(rex::f64, camera_sensitivity, 1.0, "Right stick camera drag sensitivity",
+              rex::Range{0.40, 2.50});
   REX_SETTING(bool, labels, true, "Draw the action icons on the touch controls");
   REX_SETTING(std::string, layout, "",
               "Touch control layout as JSON, empty for the default; the overlay's editor writes it");

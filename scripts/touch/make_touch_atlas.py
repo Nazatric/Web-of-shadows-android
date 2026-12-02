@@ -25,7 +25,7 @@ SOURCE = ROOT / "third_party" / "kenney-mobile-controls"
 ATLAS = ROOT / "src" / "touch" / "kenney_atlas.png"
 TABLE = ROOT / "src" / "touch" / "kenney_sprites.cpp"
 
-ATLAS_WIDTH = 2048
+ATLAS_WIDTH = 4096
 PADDING = 4
 
 

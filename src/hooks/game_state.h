@@ -1,8 +1,8 @@
-// Runtime guest-memory sampler that inspects Spider-Man: Web of Shadows global singletons
-// safely via rex::kernel::GuestMemory to classify the active UI phase (Start Screen, Menu,
-// Cutscene/Movie, or Gameplay).
+// Runtime guest-memory sampler and controlled state accessors for Spider-Man: Web of Shadows.
 
 #pragma once
+
+#include <optional>
 
 #include "hooks/game_state_model.h"
 
@@ -24,7 +24,20 @@ void ResetProcessGameState() noexcept;
 /** Latest cached UI mode derived from guest memory. */
 GameUiMode CurrentGameUiMode() noexcept;
 
+/** True when PauseRoot is open on tab 2 (ui_shell_options) via Pause or Main Menu. */
+bool IsInOptionsMenu() noexcept;
+
 /** Latest cached guest snapshot (used for UIMainMenu hit-testing and menu navigation). */
 GuestSnapshot CurrentGuestSnapshot() noexcept;
+
+/**
+ * Patches the guest 16:9 aspect constant in .rdata (used by camera projection and viewport)
+ * whenever the effective presentation aspect changes.
+ */
+void SyncGuestAspectRatio(float aspect) noexcept;
+
+/** Reads/writes live OPT_GAMMA_CORRECTION on OptionsStruct (+0x6C) when profile data is ready. */
+std::optional<float> ReadGuestGamma() noexcept;
+bool WriteGuestGamma(float gamma) noexcept;
 
 }  // namespace wos::hooks

@@ -1,10 +1,10 @@
-// The touch controls overlay: draws the controls over the game and hosts the layout editor. It is
-// an always-on dialog (Draw returns true while the settings enable it) that takes no exclusive
-// input, so the title keeps its pad; the touch state itself comes from the listener, not from
-// here, which is why hiding the overlay does not stop the controls from working.
+// The touch controls overlay: draws touch controls and contextual UI pills over the game, keeps
+// presentation/guest aspect synced for unstretched Hor+ ultrawide fullscreen, and hosts the native
+// Video & Touch Options hub whenever the player opens the in-game Options menu.
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -31,23 +31,41 @@ class TouchOverlay final : public rex::ui::DialogBase {
   bool WantsExclusiveInput() const override { return false; }
 
  private:
+  enum class HubTab : uint8_t {
+    kVideo = 0,
+    kTouch = 1,
+  };
+
   explicit TouchOverlay(rex::ui::IUISystem& ui) : ui_(&ui) {}
 
-  void ApplyLayoutSetting();
+  void ApplyTouchSettings();
+  void SyncAspectSettings(bool movie_playing);
   void DrawControls(ImGuiIO& io, const DrawList& list);
   void DrawContextUi(ImGuiIO& io, const DrawList& list);
-  void DrawHandle(ImGuiIO& io, const DrawList& list);
+  void DrawOptionsHub(ImGuiIO& io, bool in_options_menu);
+  void DrawVideoTab(const ImGuiIO& io);
+  void DrawTouchTab();
   void DrawEditor(ImGuiIO& io, const DrawList& list);
-  void DrawToolbar(const DrawList& list);
+  void DrawEditorBar(ImGuiIO& io);
 
   rex::ui::IUISystem* ui_;
   wos::touch::ControlState& controls_ = wos::touch::Controls();
   wos::touch::Atlas atlas_;  // the Kenney sprite texture, made on the first frame that draws
   std::string applied_layout_;
-  bool toolbar_open_ = false;
   bool size_logged_ = false;  // the window size is logged once, the first frame it is known
-  std::string selected_;      // control under the editor's size slider
-  std::string dragging_;      // control being moved
+
+  // Cached last synced aspect policy so CVars & guest .rdata aren't rewritten every frame.
+  bool aspect_initialized_ = false;
+  bool last_letterbox_ = true;
+  std::string last_present_aspect_;
+
+  bool was_in_options_ = false;
+  bool options_collapsed_ = false;
+  bool restart_needed_ = false;
+  HubTab active_tab_ = HubTab::kVideo;
+
+  std::string selected_;  // control under the editor's size slider
+  std::string dragging_;  // control being moved
   float drag_origin_x_ = 0.0f;
   float drag_origin_y_ = 0.0f;
 };

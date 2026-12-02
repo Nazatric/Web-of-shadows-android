@@ -85,6 +85,18 @@ class ControlState {
   /** Enables or disables the pad. While disabled Read returns a neutral state. */
   void SetEnabled(bool enabled);
 
+  /** Temporarily pauses pad output & pointer presses while dragging controls in the layout editor. */
+  void SetEditingLayout(bool editing);
+
+  /** Normalized ImGui panel bounds [x0, y0, x1, y1] that consume taps instead of forwarding to game UI. */
+  void SetUiBlockerRect(float nx0, float ny0, float nx1, float ny1);
+
+  void SetStickDeadzone(float deadzone);
+  float GetStickDeadzone() const;
+
+  void SetCameraSensitivity(float sensitivity);
+  float GetCameraSensitivity() const;
+
   /** Updates active UI mode & guest UI snapshot from guest-memory observer. */
   void SetUiContext(wos::hooks::GameUiMode mode, const wos::hooks::GuestSnapshot& snapshot,
                     int64_t now_ms = NowMs());
@@ -137,7 +149,7 @@ class ControlState {
     float last_step_x = 0.0f;
     float last_step_y = 0.0f;
     bool swiped = false;
-    bool in_handle = false;
+    bool blocked_by_overlay = false;
   };
 
   struct StickValue {
@@ -162,6 +174,10 @@ class ControlState {
   float width_ = 0.0f;
   float height_ = 0.0f;
   bool enabled_ = true;
+  bool editing_layout_ = false;
+  float stick_deadzone_ = kStickDeadzone;
+  float camera_sensitivity_ = 1.0f;
+  Zone ui_blocker_{};
   wos::hooks::GameUiMode ui_mode_ = wos::hooks::GameUiMode::kGameplay;
   wos::hooks::GuestSnapshot guest_snapshot_{};
   int64_t cutscene_controls_until_ms_ = 0;

@@ -1,6 +1,8 @@
 #include "hooks/game_state.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <mutex>
 #include <optional>
 
@@ -16,6 +18,10 @@ namespace {
 std::mutex g_state_mutex;
 GuestSnapshot g_snapshot{};
 std::atomic<GameUiMode> g_mode{GameUiMode::kUnknown};
+std::atomic<bool> g_in_options{false};
+std::mutex g_aspect_mutex;
+bool g_aspect_protected = false;
+float g_last_aspect = 16.0f / 9.0f;
 
 std::optional<uint32_t> TryLoadU32(const rex::kernel::GuestMemory& mem, uint32_t addr) noexcept {
   if (!IsPlausibleGuestPtr(addr)) {
@@ -58,11 +64,32 @@ bool IsWidgetVisible(const rex::kernel::GuestMemory& mem, uint32_t widget_ptr) n
   return flags.has_value() && (*flags & 1u) != 0u;
 }
 
+std::optional<uint32_t> ResolveOptionsStructPtr(const rex::kernel::GuestMemory& mem) noexcept {
+  const auto mgr = TryLoadU32(mem, guest_addrs::kProfileGlobalsAddr);
+  if (!mgr || !IsPlausibleGuestPtr(*mgr)) {
+    return std::nullopt;
+  }
+  const auto wrapper = TryLoadU32(mem, *mgr + guest_addrs::kProfileOptionsWrapperOffset);
+  if (!wrapper || !IsPlausibleGuestPtr(*wrapper)) {
+    return std::nullopt;
+  }
+  const auto opts = TryLoadU32(mem, *wrapper + guest_addrs::kOptionsWrapperStructOffset);
+  if (!opts || !IsPlausibleGuestPtr(*opts)) {
+    return std::nullopt;
+  }
+  return *opts;
+}
+
 }  // namespace
 
 GuestSnapshot SampleGuestSnapshot(const rex::kernel::GuestMemory& mem) noexcept {
   GuestSnapshot s;
   s.memory_ready = true;
+
+  if (const auto widescreen = TryLoadU8(
+          mem, guest_addrs::kVideoGlobalsAddr + guest_addrs::kVideoGlobalsWidescreenOffset)) {
+    s.is_widescreen = (*widescreen != 0);
+  }
 
   if (const auto movie_ptr = TryLoadU32(mem, guest_addrs::kMoviePlayerPtr)) {
     s.movie_player_ptr = *movie_ptr;
@@ -115,10 +142,32 @@ GuestSnapshot SampleGuestSnapshot(const rex::kernel::GuestMemory& mem) noexcept 
     s.legal_screen_visible = IsWidgetVisible(mem, *legal_w);
   }
 
+  // PauseRoot (+0x128): require both the Show/Hide flag (+0x30 != 0) and a valid active tab
+  // index (+0x34 in [0, tab_count)) backed by a non-null tab pointer.
   if (const auto pause_root = TryLoadU32(mem, fe_ptr + guest_addrs::kFrontEndPauseRootOffset)) {
-    if (const auto inner = TryLoadU32(mem, *pause_root + guest_addrs::kPauseRootInnerPtrOffset)) {
-      if (const auto widget = TryLoadU32(mem, *inner + guest_addrs::kPauseInnerWidgetOffset)) {
-        s.pause_widget_visible = IsWidgetVisible(mem, *widget);
+    if (IsPlausibleGuestPtr(*pause_root)) {
+      if (const auto vis = TryLoadU8(mem, *pause_root + guest_addrs::kPauseRootVisibleOffset)) {
+        s.pause_visible_byte = *vis;
+      }
+      if (const auto tab = TryLoadI32(mem, *pause_root + guest_addrs::kPauseRootActiveTabOffset)) {
+        s.pause_active_tab = *tab;
+      }
+      const auto tabs_begin = TryLoadU32(mem, *pause_root + guest_addrs::kPauseRootTabsBeginOffset);
+      const auto tabs_end = TryLoadU32(mem, *pause_root + guest_addrs::kPauseRootTabsEndOffset);
+      int32_t tab_count = 0;
+      if (tabs_begin && tabs_end && IsPlausibleGuestPtr(*tabs_begin) &&
+          *tabs_end >= *tabs_begin) {
+        const uint32_t span_bytes = *tabs_end - *tabs_begin;
+        tab_count = static_cast<int32_t>(std::min<uint32_t>(span_bytes / 4u, 8u));
+      }
+      if (s.pause_visible_byte != 0 && s.pause_active_tab >= 0 &&
+          s.pause_active_tab < tab_count) {
+        const auto active_tab_ptr =
+            TryLoadU32(mem, *tabs_begin + static_cast<uint32_t>(s.pause_active_tab) * 4u);
+        if (active_tab_ptr && IsPlausibleGuestPtr(*active_tab_ptr)) {
+          s.pause_widget_visible = true;
+          s.in_options_menu = (s.pause_active_tab == guest_addrs::kPauseOptionsTabIndex);
+        }
       }
     }
   }
@@ -137,20 +186,11 @@ GuestSnapshot SampleGuestSnapshot(const rex::kernel::GuestMemory& mem) noexcept 
       if (const auto subpage = TryLoadI32(mem, *main_menu + guest_addrs::kMainMenuSubpageOffset)) {
         s.main_menu_subpage = *subpage;
       }
-      if (const auto scroll = TryLoadI32(mem, *main_menu + guest_addrs::kMainMenuScrollOffset)) {
-        s.main_menu_scroll_top = *scroll;
-      }
       if (const auto sel = TryLoadI32(mem, *main_menu + guest_addrs::kMainMenuSelectedOffset)) {
         s.main_menu_selected = *sel;
       }
-      int32_t count = 0;
-      for (uint32_t i = 0; i < 6; ++i) {
-        const auto btn = TryLoadU32(mem, *main_menu + guest_addrs::kMainMenuButtonsOffset + i * 4u);
-        if (btn && IsPlausibleGuestPtr(*btn)) {
-          ++count;
-        }
-      }
-      s.main_menu_item_count = count;
+      s.main_menu_scroll_top = 0;
+      s.main_menu_item_count = (s.main_menu_subpage == 0) ? 6 : 0;
     }
   }
 
@@ -167,37 +207,107 @@ void RefreshProcessGameState() noexcept {
   const GuestSnapshot next = SampleGuestSnapshot(*mem);
   const GameUiMode next_mode = ClassifyGuestState(next);
   const GameUiMode prev_mode = g_mode.exchange(next_mode, std::memory_order_acq_rel);
+  const bool prev_opt = g_in_options.exchange(next.in_options_menu, std::memory_order_acq_rel);
 
   {
     std::lock_guard lock(g_state_mutex);
     g_snapshot = next;
   }
 
-  if (next_mode != prev_mode) {
+  if (next_mode != prev_mode || next.in_options_menu != prev_opt) {
     REXLOG_INFO(
-        "wos: ui mode {} -> {} (fe=0x{:08X} state={} start={} legal={} menu={} pause={} map={} "
-        "dialog={} movie={}/0x{:X} cs={}/{})",
+        "wos: ui mode {} -> {} (fe=0x{:08X} state={} start={} legal={} menu={} pause={} "
+        "tab={} opt={} map={} dialog={} movie={}/0x{:X} cs={}/{})",
         GameUiModeName(prev_mode), GameUiModeName(next_mode), next.frontend_ptr, next.frontend_state,
         next.start_screen_visible ? 1 : 0, next.legal_screen_visible ? 1 : 0,
-        next.main_menu_visible ? 1 : 0, next.pause_widget_visible ? 1 : 0,
-        next.map_or_upgrade_visible ? 1 : 0, next.dialog_visible ? 1 : 0, next.movie_state,
-        next.bink_stream_handle, next.cutscene_active_byte, next.cutscene_mgr_playing);
+        next.main_menu_visible ? 1 : 0, next.pause_widget_visible ? 1 : 0, next.pause_active_tab,
+        next.in_options_menu ? 1 : 0, next.map_or_upgrade_visible ? 1 : 0,
+        next.dialog_visible ? 1 : 0, next.movie_state, next.bink_stream_handle,
+        next.cutscene_active_byte, next.cutscene_mgr_playing);
   }
 }
 
 void ResetProcessGameState() noexcept {
   g_mode.store(GameUiMode::kUnknown, std::memory_order_release);
-  std::lock_guard lock(g_state_mutex);
-  g_snapshot = {};
+  g_in_options.store(false, std::memory_order_release);
+  {
+    std::lock_guard lock(g_state_mutex);
+    g_snapshot = {};
+  }
+  {
+    std::lock_guard lock(g_aspect_mutex);
+    g_aspect_protected = false;
+    g_last_aspect = 16.0f / 9.0f;
+  }
 }
 
 GameUiMode CurrentGameUiMode() noexcept {
   return g_mode.load(std::memory_order_acquire);
 }
 
+bool IsInOptionsMenu() noexcept {
+  return g_in_options.load(std::memory_order_acquire);
+}
+
 GuestSnapshot CurrentGuestSnapshot() noexcept {
   std::lock_guard lock(g_state_mutex);
   return g_snapshot;
+}
+
+void SyncGuestAspectRatio(float aspect) noexcept {
+  if (!(aspect > 0.5f && aspect < 5.0f)) {
+    return;
+  }
+  rex::kernel::GuestMemory* mem = REX_GUEST_MEMORY();
+  if (!mem) {
+    return;
+  }
+  std::lock_guard lock(g_aspect_mutex);
+  if (std::fabs(aspect - g_last_aspect) < 1e-4f && g_aspect_protected) {
+    return;
+  }
+  if (!g_aspect_protected) {
+    if (!mem->Protect(guest_addrs::kAspectRatio16x9Addr, 4, rex::kernel::GuestProtect::kReadWrite)) {
+      return;
+    }
+    g_aspect_protected = true;
+  }
+  if (mem->Store<rex::be_f32>(guest_addrs::kAspectRatio16x9Addr, rex::be_f32(aspect))) {
+    if (std::fabs(aspect - g_last_aspect) >= 1e-3f) {
+      REXLOG_INFO("wos: synced guest 3D aspect ratio -> {:.4f}", aspect);
+    }
+    g_last_aspect = aspect;
+  }
+}
+
+std::optional<float> ReadGuestGamma() noexcept {
+  rex::kernel::GuestMemory* mem = REX_GUEST_MEMORY();
+  if (!mem) {
+    return std::nullopt;
+  }
+  const auto opts = ResolveOptionsStructPtr(*mem);
+  if (!opts) {
+    return std::nullopt;
+  }
+  auto gamma = mem->Load<rex::be_f32>(*opts + guest_addrs::kOptionsGammaOffset);
+  if (!gamma) {
+    return std::nullopt;
+  }
+  return static_cast<float>(*gamma);
+}
+
+bool WriteGuestGamma(float gamma) noexcept {
+  rex::kernel::GuestMemory* mem = REX_GUEST_MEMORY();
+  if (!mem) {
+    return false;
+  }
+  const auto opts = ResolveOptionsStructPtr(*mem);
+  if (!opts) {
+    return false;
+  }
+  const float clamped = std::clamp(gamma, 0.0f, 1.0f);
+  return static_cast<bool>(
+      mem->Store<rex::be_f32>(*opts + guest_addrs::kOptionsGammaOffset, rex::be_f32(clamped)));
 }
 
 }  // namespace wos::hooks

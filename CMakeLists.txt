@@ -140,6 +140,7 @@ add_library(
   src/wos/loose_gamepad.cpp
   src/wos/port.cpp
   src/wos/paths.cpp
+  src/wos/video_settings.cpp
   src/startup_selftest.cpp
   src/touch/sprites.cpp
   src/touch/kenney_sprites.cpp

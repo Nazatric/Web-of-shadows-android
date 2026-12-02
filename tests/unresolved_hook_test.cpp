@@ -255,6 +255,40 @@ void TestGameStateClassificationAndMenuResolution() {
   Check(ClassifyGuestState(s) == GameUiMode::kMenu, "main menu -> kMenu");
   const MenuTapAction tap = ResolveMenuTapAction(s, 0.30f, 0.78f);
   Check(tap.dpad_steps > 0 && tap.send_confirm, "tapping lower menu item steps down and confirms");
+  s.main_menu_visible = false;
+
+  // PauseRoot tab classification (Missions=0, Skills=1, Options=2).
+  s.pause_visible_byte = 1;
+  s.pause_active_tab = 2;
+  s.pause_widget_visible = true;
+  s.in_options_menu = true;
+  Check(ClassifyGuestState(s) == GameUiMode::kMenu && s.in_options_menu,
+        "PauseRoot tab 2 indicates Options menu open");
+  s.pause_visible_byte = 0;
+  s.pause_widget_visible = false;
+  s.in_options_menu = false;
+
+  // Fullscreen aspect & FMV planning (2712x1220 QHD+ panel).
+  const auto uw_play = ComputePresentAspectPlan(AspectMode::kUltrawide, false, false, 2712, 1220);
+  Check(uw_play.letterbox && uw_play.present_aspect == "2712:1220" &&
+            std::fabs(uw_play.guest_aspect - (2712.0f / 1220.0f)) < 1e-4f,
+        "ultrawide gameplay uses native Hor+ panel aspect without side bars or stretching");
+
+  const auto uw_fmv_default = ComputePresentAspectPlan(AspectMode::kUltrawide, true, false, 2712, 1220);
+  Check(uw_fmv_default.letterbox && uw_fmv_default.present_aspect == "16:9" &&
+            std::fabs(uw_fmv_default.guest_aspect - (16.0f / 9.0f)) < 1e-4f,
+        "16:9 FMV videos stay unstretched by default in ultrawide mode");
+
+  const auto uw_fmv_fill = ComputePresentAspectPlan(AspectMode::kUltrawide, true, true, 2712, 1220);
+  Check(!uw_fmv_fill.letterbox && uw_fmv_fill.present_aspect.empty(),
+        "FMV fill toggle lets pre-rendered movies expand edge-to-edge");
+
+  const auto classic = ComputePresentAspectPlan(AspectMode::k16x9Classic, false, false, 2712, 1220);
+  Check(classic.letterbox && classic.present_aspect == "16:9", "16:9 classic preserves 16:9");
+
+  const auto portrait = ComputePresentAspectPlan(AspectMode::kUltrawide, false, false, 1220, 2712);
+  Check(portrait.letterbox && portrait.present_aspect == "16:9",
+        "pre-rotation portrait size falls back cleanly to 16:9");
 }
 
 }  // namespace

@@ -1,8 +1,13 @@
 #include "wos/port.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <string_view>
+
+#include <imgui.h>
 
 #include <rex/logging/log_category.h>
 #include <rex/setting.h>
@@ -14,6 +19,7 @@
 #include "touch/module.h"
 #include "touch/overlay.h"
 #include "touch/settings.h"
+#include "wos/video_settings.h"
 
 namespace wos {
 
@@ -23,6 +29,71 @@ const rex::CLIAction kActions[] = {
     {kActionHostRoot, "Folder for the app's files (Android: the internal storage folder)"},
     {kActionHostGame, "Folder with the game files (Android: the shared storage folder)"},
 };
+
+void LoadCrispOverlayFont(rex::ui::IUISystem& ui) {
+  if (ui.IsHeadless()) {
+    return;
+  }
+  const rex::ui::WindowSize win = ui.GetWindowSize();
+  ImGuiIO& io = ui.GetImGuiIO();
+  float density = 1.0f;
+  if (win.width_px > 0 && io.DisplaySize.x > 0.0f) {
+    density = static_cast<float>(win.width_px) / io.DisplaySize.x;
+  }
+  // imgui_host leaves DisplayFramebufferScale at 1.0 while scaling DisplaySize onto the physical
+  // swapchain, so oversampling by the window-to-logical ratio keeps glyphs crisp on QHD+ panels.
+  const int oversample = std::clamp(static_cast<int>(std::lround(density)), 2, 4);
+
+  static constexpr std::array<const char*, 7> kFontCandidates = {
+#if defined(__ANDROID__)
+      "/system/fonts/RobotoStatic-Regular.ttf",
+      "/system/fonts/Roboto-Regular.ttf",
+      "/system/fonts/DroidSans.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      nullptr,
+      nullptr,
+      nullptr,
+#elif defined(_WIN32)
+      "C:\\Windows\\Fonts\\segoeui.ttf",
+      "C:\\Windows\\Fonts\\arial.ttf",
+      nullptr,
+      nullptr,
+      nullptr,
+      nullptr,
+      nullptr,
+#else
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      "/usr/share/fonts/TTF/DejaVuSans.ttf",
+      "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+      "/system/fonts/RobotoStatic-Regular.ttf",
+      "/system/fonts/Roboto-Regular.ttf",
+      nullptr,
+      nullptr,
+#endif
+  };
+
+  ImFontAtlas& fonts = ui.GetFonts();
+  for (const char* path : kFontCandidates) {
+    if (!path) {
+      continue;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+      continue;
+    }
+    ImFontConfig cfg;
+    cfg.OversampleH = oversample;
+    cfg.OversampleV = oversample;
+    cfg.PixelSnapH = false;
+    static const ImWchar kLatinRanges[] = {0x0020, 0x00FF, 0};
+    if (ImFont* loaded = fonts.AddFontFromFileTTF(path, 15.5f, &cfg, kLatinRanges)) {
+      io.FontDefault = loaded;
+      REXLOG_INFO("wos: loaded vector UI font '{}' (oversample {}x, density {:.2f}x)", path,
+                  oversample, density);
+      return;
+    }
+  }
+}
 
 }  // namespace
 
@@ -48,6 +119,9 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
   if (auto registered = settings.Register(touch::Settings()); !registered) {
     return registered;
   }
+  if (auto registered = settings.Register(Video()); !registered) {
+    return registered;
+  }
 
   // The touch pad first in hid.drivers, then the SDK's SDL3 driver for USB and Bluetooth pads.
   // The input system serves a driver a connected code module registers before it looks for a
@@ -65,43 +139,6 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
 #endif
   // Every pad, the touch pad included, feeds user 0: the game has one player.
   SetTitleDefault(settings, "hid.shared_pads", "true", false);
-
-  // Web of Shadows Xenos GPU & backend compatibility defaults (verified against ReXGlue v0.12.0).
-  SetTitleDefault(settings, "gpu.xenos.allow_invalid_fetch_constants", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.readback_resolve", "none", false);
-  SetTitleDefault(settings, "gpu.xenos.readback_memexport", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.clear_memory_page_state", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.occlusion_query_enable", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.execute_unclipped_draw_vs_on_cpu", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.execute_unclipped_draw_vs_on_cpu_with_scissor", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.primitive_processor_cache_min_indices", "4096", false);
-  SetTitleDefault(settings, "gpu.xenos.native_2x_msaa", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.async_shader_compilation", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.store_shaders", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft_lifetime", "15", false);
-#if defined(__ANDROID__)
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft", "512", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_hard", "1024", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_render_to_texture", "48", false);
-  // Mobile tile GPUs (Arm Mali / Adreno without FSI): force FBO render targets and avoid CPU readbacks.
-  SetTitleDefault(settings, "gpu.vulkan.render_target_path", "fbo", false);
-  SetTitleDefault(settings, "gpu.vulkan.readback_resolve", "false", false);
-  SetTitleDefault(settings, "gpu.vulkan.readback_memexport", "false", false);
-  SetTitleDefault(settings, "gpu.vulkan.submit_on_primary_buffer_end", "true", false);
-  SetTitleDefault(settings, "gpu.vulkan.async_skip_incomplete_frames", "true", false);
-#else
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft", "768", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_hard", "1280", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_render_to_texture", "64", false);
-#endif
-#if defined(_WIN32)
-  SetTitleDefault(settings, "gpu.d3d12.render_target_path", "rov", false);
-  SetTitleDefault(settings, "gpu.d3d12.readback_resolve", "false", false);
-  SetTitleDefault(settings, "gpu.d3d12.readback_memexport", "false", false);
-  SetTitleDefault(settings, "gpu.d3d12.use_fuzzy_alpha_epsilon", "true", false);
-  SetTitleDefault(settings, "gpu.d3d12.submit_on_primary_buffer_end", "true", false);
-  SetTitleDefault(settings, "gpu.d3d12.allow_tearing", "true", false);
-#endif
 
   // Paths reach the settings as UTF-8 text, whatever the native encoding is.
   if (!paths_.app_root.empty()) {
@@ -152,7 +189,9 @@ void Port::RegisterModules(std::vector<rex::IModule*>& modules) {
   modules.push_back(touch_module_.get());
 }
 
-rex::Result<void> Port::Init(rex::ui::IUISystem& ui) {
+rex::Result<void> Port::Init(rex::ui::IUISystem& ui, rex::gpu::IGraphicsSystem* graphics) {
+  SetActiveGraphicsSystem(graphics);
+  LoadCrispOverlayFont(ui);
   const rex::ui::OverlayConfig overlays[] = {
       {touch::kOverlayName, rex::KeyChord{}, &touch::TouchOverlay::Create},
   };
@@ -161,7 +200,9 @@ rex::Result<void> Port::Init(rex::ui::IUISystem& ui) {
   }
   touch_listener_ = std::make_unique<touch::TouchListener>();
   listener_guard_ = std::make_unique<rex::ScopeGuard>(ui.AddEventListener(*touch_listener_));
-  ui.ShowOverlay(touch::kOverlayName, touch::Settings().enabled.Get());
+  // Keep the overlay registered & active even if touch controls are toggled off so Options-menu
+  // integration and dynamic aspect/video sync keep working for physical-controller players too.
+  ui.ShowOverlay(touch::kOverlayName, true);
 
   // The video mode is the size the title renders at (1280x720 on Android); the window is the
   // phone's panel in its current orientation and is known only once the window is up. The overlay
@@ -180,6 +221,7 @@ rex::Result<void> Port::TitleLaunch(rex::kernel::TitleRuntime& title) {
 }
 
 void Port::Shutdown() {
+  SetActiveGraphicsSystem(nullptr);
   if (title_loaded_) {
     hooks::Remove();
     title_loaded_ = false;

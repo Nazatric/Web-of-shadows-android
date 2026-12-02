@@ -97,6 +97,13 @@ void TestLayout() {
   Check(sprites::GlyphFor("rt") == "icon_wos_swing" && sprites::GlyphFor("SWING") == "icon_wos_swing" &&
             sprites::GlyphFor("ATTACK") == "icon_wos_melee" && sprites::GlyphFor("A") == "icon_button_a",
         "glyphs by action label or legacy label, whatever the case");
+  Check(sprites::Find("icon_prev") != nullptr && sprites::Find("icon_next") != nullptr &&
+            sprites::Find("icon_video") != nullptr && sprites::Find("icon_game_start") != nullptr &&
+            sprites::Find("icon_cog") != nullptr,
+        "SVG-rasterized menu and Video/Touch settings icons exist in atlas");
+  Check(sprites::Find("button_circle")->w == 256 && sprites::Find("joystick_circle_pad_d")->w == 512 &&
+            sprites::Find("icon_wos_swing")->w == 256,
+        "sprites are high-DPI vector resolution (256px buttons/icons, 512px stick pads)");
   Check(sprites::GlyphColor("A") == 0x6CCB5F && sprites::GlyphColor("B") == 0xEB5345 &&
             sprites::GlyphColor("X") == 0x4A8DF0 && sprites::GlyphColor("Y") == 0xF2C33C,
         "face button glyph colours");
@@ -272,6 +279,27 @@ void TestState() {
   Check(state.Read().buttons == 0, "disabled pad stays neutral");
   state.SetEnabled(true);
 
+  // Configurable deadzone & camera drag sensitivity.
+  state.SetStickDeadzone(0.10f);
+  state.PointerDown(13, lstick.x * w, lstick.y * h);
+  state.PointerMove(13, lstick.x * w + lstick.radius * m * 0.15f, lstick.y * h);
+  Check(state.Read().thumb_lx > 0, "lowered deadzone accepts 15% stick tilt");
+  state.PointerUp(13);
+  state.SetStickDeadzone(ControlState::kStickDeadzone);
+
+  state.SetCameraSensitivity(2.0f);
+  state.PointerDown(14, 0.60f * w, 0.50f * h);
+  state.PointerMove(14, 0.60f * w + camera.radius * m * 0.55f, 0.50f * h);
+  Check(state.Read().thumb_rx > 32000, "2.0x camera sensitivity saturates in half distance");
+  state.PointerUp(14);
+  state.SetCameraSensitivity(1.0f);
+
+  // Editing layout suppresses pad output while buttons are being dragged.
+  state.SetEditingLayout(true);
+  state.PointerDown(15, a.x * w, a.y * h);
+  Check(state.Read().buttons == 0, "editing layout pauses pad output");
+  state.SetEditingLayout(false);
+
   // The draw snapshot mirrors the layout in pixels.
   const DrawList list = state.Snapshot();
   Check(list.items.size() == 18, "snapshot lists the controls");
@@ -295,15 +323,17 @@ void TestContextUiModes() {
   state.SetUiContext(GameUiMode::kStartScreen, start_snap, 1000);
   Check(state.SnapshotAt(1000).ui_pills.size() == 1, "start screen exposes prompt pill");
 
-  // Top-left toolbar handle corner is ignored by Start Screen.
-  state.PointerDown(1, 0.02f * w, 0.02f * h, 1010);
+  // No corner "..." icon blocking Start Screen taps; UI blocker rect still shields Options cards.
+  state.SetUiBlockerRect(0.55f, 0.15f, 0.96f, 0.90f);
+  state.PointerDown(1, 0.70f * w, 0.50f * h, 1010);
   state.PointerUp(1, 1030);
-  Check(state.ReadAt(1035).buttons == 0, "toolbar handle corner does not fire Start");
+  Check(state.ReadAt(1035).buttons == 0, "overlay blocker shields touches inside Options panel");
+  state.SetUiBlockerRect(0.0f, 0.0f, 0.0f, 0.0f);
 
-  // Tapping on "PRESS START" region fires Start pulse and shows tap ripple.
-  state.PointerDown(2, 0.30f * w, 0.60f * h, 1100);
+  // Tapping anywhere (including top-left) on "PRESS START" fires Start pulse and shows tap ripple.
+  state.PointerDown(2, 0.02f * w, 0.02f * h, 1100);
   state.PointerUp(2, 1120);
-  Check(state.ReadAt(1130).buttons == kStart, "start screen tap pulses kStart");
+  Check(state.ReadAt(1130).buttons == kStart, "start screen tap pulses kStart anywhere on screen");
   Check(state.SnapshotAt(1150).start_ripple_active, "start screen shows tap ripple");
   Check(state.ReadAt(1300).buttons == 0, "kStart pulse auto-releases");
 
