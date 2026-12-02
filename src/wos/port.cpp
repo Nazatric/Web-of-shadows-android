@@ -140,42 +140,12 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
   // Every pad, the touch pad included, feeds user 0: the game has one player.
   SetTitleDefault(settings, "hid.shared_pads", "true", false);
 
-  // Web of Shadows Xenos GPU & backend compatibility defaults.
-  SetTitleDefault(settings, "gpu.xenos.allow_invalid_fetch_constants", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.readback_resolve", "none", false);
-  SetTitleDefault(settings, "gpu.xenos.readback_memexport", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.clear_memory_page_state", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.occlusion_query_enable", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.execute_unclipped_draw_vs_on_cpu", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.execute_unclipped_draw_vs_on_cpu_with_scissor", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.primitive_processor_cache_min_indices", "4096", false);
-  SetTitleDefault(settings, "gpu.xenos.native_2x_msaa", "false", false);
-  SetTitleDefault(settings, "gpu.xenos.async_shader_compilation", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.store_shaders", "true", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft_lifetime", "15", false);
 #if defined(__ANDROID__)
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft", "512", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_hard", "1024", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_render_to_texture", "48", false);
-  // Mobile tile GPUs (Arm Mali / Adreno without FSI): force FBO render targets and avoid CPU
-  // readbacks; never skip incomplete-shader frames permanently or loading/3D screens turn black.
-  SetTitleDefault(settings, "gpu.vulkan.render_target_path", "fbo", false);
-  SetTitleDefault(settings, "gpu.vulkan.readback_resolve", "false", false);
-  SetTitleDefault(settings, "gpu.vulkan.readback_memexport", "false", false);
-  SetTitleDefault(settings, "gpu.vulkan.submit_on_primary_buffer_end", "true", false);
+  // Keep the SDK's Xenos/Vulkan defaults intact (clear_memory_page_state=true,
+  // execute_unclipped_draw_vs_on_cpu=true, native_2x_msaa=true, etc. are required on Arm Mali
+  // for CPU-updated Bink/2D UI buffers and render-target estimation), while disabling whole-frame
+  // async placeholder skipping so heavy 3D loads never black out presentation.
   SetTitleDefault(settings, "gpu.vulkan.async_skip_incomplete_frames", "false", false);
-#else
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_soft", "768", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_hard", "1280", false);
-  SetTitleDefault(settings, "gpu.xenos.texture_cache_memory_limit_render_to_texture", "64", false);
-#endif
-#if defined(_WIN32)
-  SetTitleDefault(settings, "gpu.d3d12.render_target_path", "rov", false);
-  SetTitleDefault(settings, "gpu.d3d12.readback_resolve", "false", false);
-  SetTitleDefault(settings, "gpu.d3d12.readback_memexport", "false", false);
-  SetTitleDefault(settings, "gpu.d3d12.use_fuzzy_alpha_epsilon", "true", false);
-  SetTitleDefault(settings, "gpu.d3d12.submit_on_primary_buffer_end", "true", false);
-  SetTitleDefault(settings, "gpu.d3d12.allow_tearing", "true", false);
 #endif
 
   // Paths reach the settings as UTF-8 text, whatever the native encoding is.
