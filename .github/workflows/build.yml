@@ -274,8 +274,9 @@ jobs:
           version of the game is refused rather than run against mismatched code.
 
           Vulkan 1.1 and Android 8 (API 26) or newer are required. The touch controls are drawn over
-          the game; the "..." handle in the top right corner opens their settings and the layout
-          editor. USB and Bluetooth pads work alongside.
+          the game; open the in-game Options menu (Main Menu -> Options or Pause -> Options) to
+          configure Video & Display (Hor+ ultrawide, 16:9 FMV, resolution/AA/FPS) and Touch
+          Controls / layout editor. USB and Bluetooth pads work alongside.
 
           $name-debug.apk is the same game in a debuggable build, for bug reports.
           EOF
