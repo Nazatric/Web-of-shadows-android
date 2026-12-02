@@ -140,6 +140,13 @@ rex::Result<void> Port::Configure(rex::SettingsRegistry& settings) {
   // Every pad, the touch pad included, feeds user 0: the game has one player.
   SetTitleDefault(settings, "hid.shared_pads", "true", false);
 
+  // Keep INFO-level state transitions (UI mode, loading gates) flushed immediately to disk on Android
+  // so force-closes never leave truncated diagnostic logs in RAM.
+  SetTitleDefault(settings, "log.flush_level", "info", false);
+  // Upstream Web of Shadows issues draw calls / shader textures with invalid fetch constants;
+  // ReXGlue drops those draws/textures when false (see PORTING_ANALYSIS.md).
+  SetTitleDefault(settings, "gpu.xenos.allow_invalid_fetch_constants", "true", false);
+
 #if defined(__ANDROID__)
   // Keep the SDK's Xenos/Vulkan defaults intact (clear_memory_page_state=true,
   // execute_unclipped_draw_vs_on_cpu=true, native_2x_msaa=true, etc. are required on Arm Mali

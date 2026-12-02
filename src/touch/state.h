@@ -164,6 +164,7 @@ class ControlState {
   struct TimedPulse {
     uint16_t buttons = 0;
     int64_t duration_ms = 0;
+    int min_reads = 1;
   };
 
   struct LatchedPill {
@@ -171,7 +172,17 @@ class ControlState {
     uint16_t button = 0;
     int64_t gap_until_ms = 0;
     int64_t release_at_ms = 0;
+    int64_t min_hold_ms = 0;
+    int remaining_gap_reads = 0;
+    int remaining_press_reads = 1;
+    int reads_emitted = 0;
     bool pointer_held = false;
+  };
+
+  struct GameplayLatch {
+    std::string id;
+    uint16_t button = 0;
+    int remaining_reads = 1;
   };
 
   void ClearActiveTouchesLocked();
@@ -179,7 +190,7 @@ class ControlState {
   void PruneUiLatchesLocked(int64_t now_ms) const;
   void TriggerPillLatchLocked(std::string id, uint16_t button, int64_t min_hold_ms, int64_t now_ms);
   float ComputeFlashLocked(std::string_view id, bool pressed, int64_t now_ms) const;
-  void QueuePulseLocked(uint16_t button, int64_t duration_ms, int64_t now_ms);
+  void QueuePulseLocked(uint16_t button, int64_t duration_ms, int64_t now_ms, int min_reads = 1);
   std::vector<UiPill> BuildUiPillsLocked(int64_t now_ms) const;
   float HitRadius(const Control& c) const;
   const Control* HitTest(float x, float y) const;
@@ -203,6 +214,8 @@ class ControlState {
   std::unordered_map<uint32_t, Active> active_;
   std::unordered_map<uint32_t, UiPointer> ui_active_;
   std::unordered_map<std::string, int> presses_;  // control/pill id -> pointers on it
+  mutable std::unordered_map<std::string, int> press_reads_;
+  mutable std::vector<GameplayLatch> gameplay_latches_;
   mutable std::vector<LatchedPill> ui_latches_;
   mutable std::unordered_map<std::string, int64_t> last_press_ms_;
   std::array<StickValue, 2> sticks_;              // [0] left, [1] right, unit circle
@@ -210,6 +223,7 @@ class ControlState {
 
   mutable std::deque<TimedPulse> pulses_;
   mutable int64_t pulse_end_ms_ = 0;
+  mutable int pulse_reads_ = 0;
 };
 
 }  // namespace wos::touch

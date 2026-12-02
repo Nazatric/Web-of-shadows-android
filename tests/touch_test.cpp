@@ -3,6 +3,7 @@
 // directly: c++ -std=c++23 -Isrc tests/touch_test.cpp src/touch/json.cpp src/touch/layout.cpp
 // src/touch/state.cpp && ./a.out
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -473,6 +474,95 @@ void TestContextUiModes() {
   Check(state.ReadAt(9035).buttons == 0, "kLoading ignores stray taps");
 }
 
+void TestResponsiveTapsAndMenuHub() {
+  using namespace wos::touch;
+  using namespace wos::hooks;
+  ControlState state;
+  constexpr float w = 1280.0f;
+  constexpr float h = 720.0f;
+  state.SetWindowSize(w, h);
+  state.SetLayout(DefaultLayout());
+
+  auto find_pill = [](const std::vector<UiPill>& pills, std::string_view id) -> const UiPill* {
+    for (const UiPill& p : pills) {
+      if (p.id == id) return &p;
+    }
+    return nullptr;
+  };
+
+  // 1. Slow frame stall (>200ms) never drops a quick Skip tap before ReadAt samples it once.
+  GuestSnapshot cs_snap{};
+  cs_snap.memory_ready = true;
+  cs_snap.cutscene_active_byte = 1;
+  state.SetUiContext(GameUiMode::kCutscene, cs_snap, 10000);
+  const UiPill* skip_pill = find_pill(state.SnapshotAt(10000).ui_pills, "ui_cutscene_skip");
+  Check(skip_pill != nullptr, "cutscene skip pill available for slow-poll test");
+  if (skip_pill) {
+    state.PointerDown(10, skip_pill->nx * w, skip_pill->ny * h, 10010);
+    state.PointerUp(10, 10025);
+    // Simulate guest stalled 280ms past min_hold_ms before polling input once.
+    Check((state.ReadAt(10305).buttons & kA) != 0,
+          "quick Skip tap survives 280ms frame stall until sampled once");
+    // Ensure a subsequent poll past min_hold_ms releases cleanly.
+    Check(state.ReadAt(10450).buttons == 0, "Skip tap releases after being read and held");
+
+    // Re-tap before any poll saw tap #1 delivers immediately without a 35ms zero delay.
+    state.PointerDown(11, skip_pill->nx * w, skip_pill->ny * h, 10500);
+    state.PointerUp(11, 10515);
+    state.PointerDown(12, skip_pill->nx * w, skip_pill->ny * h, 10540);
+    Check((state.ReadAt(10545).buttons & kA) != 0,
+          "re-tap while unpolled asserts kA on very next poll without gap stall");
+    state.PointerUp(12, 10555);
+    // Once sampled at least once, a quick re-tap enforces a >=1 read 0-gap edge transition.
+    state.PointerDown(13, skip_pill->nx * w, skip_pill->ny * h, 10565);
+    Check((state.ReadAt(10570).buttons & kA) == 0, "polled re-tap inserts clean 0-edge gap");
+    Check((state.ReadAt(10620).buttons & kA) != 0, "polled re-tap reasserts kA after gap");
+    state.PointerUp(13, 10630);
+    Check(state.ReadAt(10800).buttons == 0, "re-tap releases cleanly");
+  }
+
+  // 2. PulseButton survives a slow frame stall before ReadAt samples it once.
+  GuestSnapshot menu_snap{};
+  menu_snap.memory_ready = true;
+  menu_snap.main_menu_visible = true;
+  menu_snap.main_menu_subpage = 0;
+  menu_snap.main_menu_item_count = 5;
+  menu_snap.main_menu_selected = 0;
+  state.SetUiContext(GameUiMode::kMenu, menu_snap, 11000);
+  state.PulseButton(kA, 90, 11010);
+  Check(state.ReadAt(11300).buttons == kA, "slow-polled PulseButton still delivers once");
+  Check(state.ReadAt(11316).buttons == 0, "slow-polled PulseButton clears on next read");
+
+  // 3. Continuous circular D-pad hub has no dead zones between cardinal arrows.
+  const float dp_cx = 0.115f * w;
+  const float dp_cy = 0.780f * h;
+  const float dp_r = std::max(54.0f, h * 0.145f);
+  state.PointerDown(20, dp_cx - dp_r * 0.35f, dp_cy - dp_r * 0.55f, 12100);
+  Check((state.ReadAt(12105).buttons & kDPadUp) != 0,
+        "tapping upper quadrant inside menu D-pad hub triggers kDPadUp with no dead zone");
+  const auto dp_snap = state.SnapshotAt(12105);
+  const UiPill* up_pill = find_pill(dp_snap.ui_pills, "ui_menu_dp_up");
+  Check(up_pill != nullptr && up_pill->pressed && up_pill->press_flash > 0.99f,
+        "active menu D-pad pill reports pressed and full click flash");
+  state.PointerUp(20, 12120);
+  Check(state.ReadAt(12300).buttons == 0, "menu D-pad hub tap releases cleanly");
+
+  // 4. Ultra-fast gameplay button down+up before ReadAt() still delivers 1 poll cleanly.
+  state.SetUiContext(GameUiMode::kGameplay, GuestSnapshot{.memory_ready = true}, 12400);
+  const Layout def = DefaultLayout();
+  const Control* x_btn = def.Find("x");
+  Check(x_btn != nullptr, "default layout has X button");
+  if (x_btn) {
+    state.PointerDown(30, x_btn->x * w, x_btn->y * h, 12410);
+    state.PointerUp(30, 12418);
+    Check((state.ReadAt(12422).buttons & kX) != 0,
+          "fast gameplay button tap before ReadAt is not lost");
+    Check(state.SnapshotAt(12425).items.size() == def.controls.size(),
+          "gameplay snapshot stays valid after quick tap");
+    Check(state.ReadAt(12500).buttons == 0, "fast gameplay latch clears after release window");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -480,6 +570,7 @@ int main() {
   TestLayout();
   TestState();
   TestContextUiModes();
+  TestResponsiveTapsAndMenuHub();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return EXIT_FAILURE;

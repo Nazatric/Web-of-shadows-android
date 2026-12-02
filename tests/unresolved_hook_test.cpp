@@ -91,6 +91,19 @@ class MapMemory final : public wos::hooks::ppc_interp::GuestMemoryInterface {
 constexpr uint32_t PpcAddi(uint32_t rd, uint32_t ra, int16_t simm) {
   return (14u << 26) | (rd << 21) | (ra << 16) | static_cast<uint16_t>(simm);
 }
+constexpr uint32_t PpcX31(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t xo, uint32_t rc = 0) {
+  return (31u << 26) | (rd << 21) | (ra << 16) | (rb << 11) | (xo << 1) | (rc & 1u);
+}
+constexpr uint32_t PpcA(uint32_t op, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc_fpr,
+                        uint32_t xo5) {
+  return (op << 26) | (rd << 21) | (ra << 16) | (rb << 11) | (rc_fpr << 6) | (xo5 << 1);
+}
+constexpr uint32_t PpcX63(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t xo) {
+  return (63u << 26) | (rd << 21) | (ra << 16) | (rb << 11) | (xo << 1);
+}
+constexpr uint32_t PpcB(uint32_t op, uint32_t bo, uint32_t bi, int16_t bd) {
+  return (op << 26) | (bo << 21) | (bi << 16) | (static_cast<uint16_t>(bd) & 0xFFFCu);
+}
 constexpr uint32_t PpcAddis(uint32_t rd, uint32_t ra, int16_t simm) {
   return (15u << 26) | (rd << 21) | (ra << 16) | static_cast<uint16_t>(simm);
 }
@@ -305,6 +318,77 @@ void TestGameStateClassificationAndMenuResolution() {
         "pre-rotation portrait size falls back cleanly to 16:9");
 }
 
+void TestInterpreterAtomicsByteswapTimebaseAndFloat() {
+  using namespace wos::hooks::ppc_interp;
+  MapMemory mem;
+  constexpr uint32_t kFn = 0x82002000u;
+  constexpr uint32_t kData = 0x82010000u;
+
+  // Populate memory words/cache line.
+  (void)mem.WriteU32(kData + 0x00, 0x11223344u);  // target for lwbrx / lwarx
+  (void)mem.WriteU32(kData + 0x04, 0xCAFEBABEu);  // guard word
+  for (uint32_t off = 0x20; off < 0x40; off += 4) {
+    (void)mem.WriteU32(kData + off, 0xDEADBEEFu);  // dcbz target
+  }
+
+  uint32_t pc = kFn;
+  auto emit = [&](uint32_t insn) {
+    mem.PutInsn(pc, insn);
+    pc += 4u;
+  };
+  // r3 = data base, r4 = 0, r5 = 0xAABBCCDD, r6 = 4
+  emit(PpcX31(7, 3, 4, 534));        // lwbrx r7, r3, r4 -> swapped 0x44332211
+  emit(PpcX31(5, 3, 6, 662));        // stwbrx r5, r3, r6 -> stores 0xDDCCBBAA
+  emit(PpcX31(8, 3, 4, 20));         // lwarx r8, r3, r4 (sets reservation on kData+0)
+  emit(PpcX31(5, 3, 4, 150, 1));     // stwcx. r5, r3, r4 -> eq=1, stores 0xAABBCCDD
+  emit(PpcB(16, 12, 2, 8));          // beq cr0, +8 -> skip failure marker
+  emit(PpcAddi(9, 0, 1));            // r9 = 1 (skipped on stwcx. success)
+  emit(PpcX31(5, 3, 6, 150, 1));     // stwcx. r5, r3, r6 (no reservation -> eq=0, guard stays!)
+  emit(PpcB(16, 4, 2, 8));           // bne cr0, +8 -> skip marker
+  emit(PpcAddi(10, 0, 1));           // r10 = 1 (skipped when stwcx. clears)
+  emit(PpcAddi(11, 0, 0x24));        // r11 = 0x24 (middle of 32-byte line kData+0x20..0x40)
+  emit(PpcX31(0, 3, 11, 1014));      // dcbz r3, r11 -> zeroes kData+0x20..0x3F
+  // mftb r12 (spr = 268 -> lo=12, hi=8)
+  emit((31u << 26) | (12u << 21) | (12u << 16) | (8u << 11) | (371u << 1));
+  // Float tests: f1=2.5, f2=1.25 -> f3 = fadds(f1,f2)=3.75, fcmpu cr1,f3,f1 (gt), fctiwz f4,f3 (3)
+  emit(PpcA(59, 3, 1, 2, 0, 21));    // fadds f3, f1, f2
+  emit(PpcX63((1u << 2), 3, 1, 0));  // fcmpu cr1, f3, f1
+  emit(PpcX63(4, 0, 3, 15));         // fctiwz f4, f3
+  emit(PpcA(63, 5, 1, 3, 2, 23));    // fsel f5, f1 (>=0), f2, f3 -> selects f2
+  emit(PpcX63(6, 0, 1, 40));         // fneg f6, f1
+  emit(0x4E800020u);                 // blr
+
+  GuestState s{};
+  s.gpr[3] = kData;
+  s.gpr[4] = 0;
+  s.gpr[5] = 0xAABBCCDDu;
+  s.gpr[6] = 4;
+  s.fpr[1] = 2.5;
+  s.fpr[2] = 1.25;
+
+  const auto res = InterpretFunction(s, mem, kFn);
+  Check(res.status == InterpretStatus::kReturned, "extended insns function returns");
+  Check(s.gpr[7] == 0x44332211u, "lwbrx reverses 32-bit word");
+  Check(mem.ReadU32(kData + 4) == 0xDDCCBBAAu, "stwbrx stores byte-swapped word");
+  Check(s.gpr[8] == 0x11223344u && s.gpr[9] == 0 && mem.ReadU32(kData) == 0xAABBCCDDu,
+        "lwarx+stwcx. stores cleanly when reservation matches");
+  Check(s.gpr[10] == 0 && mem.ReadU32(kData + 4) == 0xDDCCBBAAu,
+        "stwcx. fails cleanly without reservation");
+  bool all_zero = true;
+  for (uint32_t off = 0x20; off < 0x40; off += 4) {
+    if (mem.ReadU32(kData + off) != 0u) all_zero = false;
+  }
+  Check(all_zero, "dcbz zeroes full aligned 32-byte cache line");
+  Check(s.gpr[12] != 0, "mftb returns non-zero timebase ticks");
+  Check(std::fabs(s.fpr[3] - 3.75) < 1e-6 && s.cr[1].gt == 1,
+        "fadds computes 3.75 and fcmpu sets cr1.gt");
+  uint64_t f4_bits = 0;
+  std::memcpy(&f4_bits, &s.fpr[4], sizeof(f4_bits));
+  Check(static_cast<int32_t>(f4_bits & 0xFFFFFFFFu) == 3, "fctiwz truncates 3.75 to 3");
+  Check(std::fabs(s.fpr[5] - 1.25) < 1e-6 && std::fabs(s.fpr[6] + 2.5) < 1e-6,
+        "fsel and fneg evaluate properly");
+}
+
 }  // namespace
 
 int main() {
@@ -313,6 +397,7 @@ int main() {
   TestInterpreterUnmappedSafety();
   TestLooseGamepadBridge();
   TestGameStateClassificationAndMenuResolution();
+  TestInterpreterAtomicsByteswapTimebaseAndFloat();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

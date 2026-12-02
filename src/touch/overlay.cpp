@@ -112,6 +112,12 @@ bool DrawSpriteControl(ImDrawList& dl, const Atlas& atlas, const DrawItem& item,
     return false;
   }
   const float flash = item.pressed ? 1.0f : std::clamp(item.press_flash, 0.0f, 1.0f);
+  const int tint_r = static_cast<int>(255.0f + (120.0f - 255.0f) * flash);
+  const int tint_g = static_cast<int>(255.0f + (212.0f - 255.0f) * flash);
+  const int tint_b = 255;
+  const ImU32 active_shape_tint = IM_COL32(
+      tint_r, tint_g, tint_b,
+      static_cast<int>(std::min(1.0f, visibility * (1.0f + 0.30f * flash)) * 255.0f));
   float height = item.radius * 2.0f;
   if (shape->w > shape->h) {
     height *= 0.75f;
@@ -119,14 +125,14 @@ bool DrawSpriteControl(ImDrawList& dl, const Atlas& atlas, const DrawItem& item,
              (c.button & (kDPadUp | kDPadDown | kDPadLeft | kDPadRight))) {
     height *= 1.25f;
   }
-  const float draw_h = height * (1.0f + 0.11f * flash);
-  DrawSprite(dl, atlas, *shape, item.x, item.y, draw_h, shape_tint);
+  const float draw_h = height * (1.0f + 0.15f * flash);
+  DrawSprite(dl, atlas, *shape, item.x, item.y, draw_h, active_shape_tint);
   if (flash > 0.01f) {
     if (const sprites::Sprite* glow = atlas.Find(sprites::HighlightFor(shape->name))) {
-      DrawSprite(dl, atlas, *glow, item.x, item.y, draw_h, Rgb(0xFFFFFF, std::min(1.0f, alpha * 1.15f) * flash));
+      DrawSprite(dl, atlas, *glow, item.x, item.y, draw_h, Rgb(0xFFFFFF, std::min(1.0f, alpha * 1.25f) * flash));
     }
-    const float halo_r = item.radius * (1.06f + 0.16f * (1.0f - flash));
-    dl.AddCircle(center, halo_r, WithAlpha(IM_COL32(115, 210, 255, 255), 0.85f * flash), 0, 3.0f);
+    const float halo_r = item.radius * (1.06f + 0.22f * (1.0f - flash));
+    dl.AddCircle(center, halo_r, WithAlpha(IM_COL32(120, 215, 255, 255), 0.92f * flash), 0, 3.5f);
   }
   if (!labels) {
     return true;
@@ -451,17 +457,19 @@ void TouchOverlay::DrawContextUi(ImGuiIO& io, const DrawList& list) {
     const float flash = pill.pressed ? 1.0f : std::clamp(pill.press_flash, 0.0f, 1.0f);
 
     if (pill.is_dpad) {
-      const float dpad_h = std::max(36.0f, pill.nh * h) * (1.0f + 0.14f * flash);
-      const float dpad_r = dpad_h * 0.52f;
+      const float dpad_h = std::max(40.0f, pill.nh * h) * (1.0f + 0.16f * flash);
+      const float dpad_r = dpad_h * 0.54f;
       if (flash > 0.01f) {
-        dl.AddCircleFilled(ImVec2(cx, cy), dpad_r * 1.05f,
-                           IM_COL32(72, 168, 255, static_cast<int>(125.0f * flash)));
-        dl.AddCircle(ImVec2(cx, cy), dpad_r * (1.12f + 0.14f * (1.0f - flash)),
-                     IM_COL32(140, 220, 255, static_cast<int>(230.0f * flash)), 0, 2.5f);
+        dl.AddCircleFilled(ImVec2(cx, cy), dpad_r * 1.10f,
+                           IM_COL32(72, 178, 255, static_cast<int>(160.0f * flash)));
+        dl.AddCircle(ImVec2(cx, cy), dpad_r * (1.14f + 0.18f * (1.0f - flash)),
+                     IM_COL32(160, 230, 255, static_cast<int>(245.0f * flash)), 0, 3.0f);
       }
       if (const sprites::Sprite* arrow = sprites_ok ? atlas_.Find(pill.icon) : nullptr) {
-        DrawSprite(dl, atlas_, *arrow, cx, cy, dpad_h,
-                   WithAlpha(kControlColor, std::min(1.0f, hud_alpha + 0.25f)));
+        const ImU32 arrow_col =
+            flash > 0.01f ? IM_COL32(140, 224, 255, 255)
+                          : WithAlpha(kControlColor, std::min(1.0f, hud_alpha + 0.25f));
+        DrawSprite(dl, atlas_, *arrow, cx, cy, dpad_h, arrow_col);
         if (flash > 0.01f) {
           if (const sprites::Sprite* glow = atlas_.Find(sprites::HighlightFor(arrow->name))) {
             DrawSprite(dl, atlas_, *glow, cx, cy, dpad_h, Rgb(0xFFFFFF, flash));
@@ -471,21 +479,21 @@ void TouchOverlay::DrawContextUi(ImGuiIO& io, const DrawList& list) {
       continue;
     }
 
-    const float pw = std::max(92.0f, pill.nw * w) + 6.0f * flash;
-    const float ph = std::max(38.0f, pill.nh * h) + 4.0f * flash;
+    const float pw = std::max(96.0f, pill.nw * w) + 8.0f * flash;
+    const float ph = std::max(40.0f, pill.nh * h) + 5.0f * flash;
     const float rounding = ph * 0.5f;
     const ImVec2 p0(cx - pw * 0.5f, cy - ph * 0.5f);
     const ImVec2 p1(cx + pw * 0.5f, cy + ph * 0.5f);
 
-    const float base_fill_a = 0.68f * hud_alpha;
-    const float active_fill_a = std::max(base_fill_a, 0.88f * flash);
-    const int fill_r = static_cast<int>(18.0f + (70.0f - 18.0f) * flash);
-    const int fill_g = static_cast<int>(24.0f + (156.0f - 24.0f) * flash);
+    const float base_fill_a = 0.72f * hud_alpha;
+    const float active_fill_a = std::max(base_fill_a, 0.94f * flash);
+    const int fill_r = static_cast<int>(18.0f + (76.0f - 18.0f) * flash);
+    const int fill_g = static_cast<int>(24.0f + (168.0f - 24.0f) * flash);
     const int fill_b = static_cast<int>(36.0f + (255.0f - 36.0f) * flash);
     if (flash > 0.01f) {
-      dl.AddRect(ImVec2(p0.x - 4.0f, p0.y - 4.0f), ImVec2(p1.x + 4.0f, p1.y + 4.0f),
-                 IM_COL32(120, 212, 255, static_cast<int>(215.0f * flash)), rounding + 4.0f, 0,
-                 3.0f);
+      dl.AddRect(ImVec2(p0.x - 5.0f, p0.y - 5.0f), ImVec2(p1.x + 5.0f, p1.y + 5.0f),
+                 IM_COL32(130, 220, 255, static_cast<int>(235.0f * flash)), rounding + 5.0f, 0,
+                 3.5f);
     }
     dl.AddRectFilled(p0, p1, IM_COL32(fill_r, fill_g, fill_b, static_cast<int>(active_fill_a * 255.0f)),
                      rounding);

@@ -89,6 +89,17 @@ inline constexpr uint32_t kOptionsWrapperStructOffset = 0x04u;
 inline constexpr uint32_t kOptionsEasySwingingOffset = 0x6Bu;  // u8
 inline constexpr uint32_t kOptionsGammaOffset = 0x6Cu;         // be_f32 OPT_GAMMA_CORRECTION
 
+// World & level loading barrier addresses observed from wos_pe.exe disassembly.
+inline constexpr uint32_t kGameSingletonPtr = 0x82F67430u;     // -> game*
+inline constexpr uint32_t kGameMissionStateOffset = 0x118u;    // u32 (4 blocks LoadingScreen_Hide)
+inline constexpr uint32_t kGameLoadStateOffset = 0x268u;       // u32 (0..6 load machine)
+inline constexpr uint32_t kGameSubStateOffset = 0x290u;        // u32 (act pack substate)
+inline constexpr uint32_t kFrontEndLoadMaskOffset = 0x2D4u;    // u32 written by 0x825b8eb8
+inline constexpr uint32_t kWorldReadyByteAddr = 0x82CD8BC1u;   // u8 checked by 0x8282a778
+inline constexpr uint32_t kFrontEndLoadFlagA = 0x82DBBD55u;    // u8 curtain/FE load gate
+inline constexpr uint32_t kFrontEndLoadFlagB = 0x82DBBD56u;    // u8 Curtain_Show / Curtain_Hide gate
+inline constexpr uint32_t kDistrictJobListHead = 0x82F4EFE8u;  // +0x04 head; node+0x10 == 1 busy
+
 }  // namespace guest_addrs
 
 struct GuestSnapshot {
@@ -120,6 +131,16 @@ struct GuestSnapshot {
   int32_t main_menu_scroll_top = 0;
   int32_t main_menu_selected = 0;
   int32_t main_menu_item_count = 0;
+
+  uint32_t game_ptr = 0;
+  uint32_t game_load_state = 0;
+  uint32_t game_sub_state = 0;
+  uint32_t game_mission_state = 0;
+  uint8_t world_ready_byte = 0;
+  uint8_t fe_load_flag_a = 0;
+  uint8_t fe_load_flag_b = 0;
+  uint32_t fe_load_mask = 0;
+  uint32_t world_busy_nodes = 0;
 
   bool is_widescreen = false;
 };

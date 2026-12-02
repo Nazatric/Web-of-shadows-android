@@ -345,6 +345,14 @@ def patch_android_surface_and_sdl_touch():
     # The SDL3 UI driver: the Android native window, and finger events as TouchEvents for the listeners.
     replace(
         "src/ui/sdl3/sdl3_ui_driver.cpp",
+        '  SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");\n',
+        '  SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");\n'
+        "#if REX_PLATFORM_ANDROID\n"
+        '  SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");\n'
+        "#endif\n",
+    )
+    replace(
+        "src/ui/sdl3/sdl3_ui_driver.cpp",
         "  NativeWindow result;\n  result.sdl = s.window;\n  const SDL_PropertiesID props = SDL_GetWindowProperties(s.window);\n",
         "  NativeWindow result;\n  result.sdl = s.window;\n  const SDL_PropertiesID props = SDL_GetWindowProperties(s.window);\n"
         "  if (void* native_window =\n          SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr)) {\n"

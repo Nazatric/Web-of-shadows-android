@@ -104,7 +104,7 @@ index 5645de1..3b86f1e 100644
        case gpu::Surface::kTypeIndexWin32HWND: {
          auto& win32_hwnd_surface = static_cast<const gpu::NativeSurface&>(new_surface);
 diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
-index 035393b..b62f165 100644
+index 035393b..10782ec 100644
 --- a/src/ui/sdl3/sdl3_ui_driver.cpp
 +++ b/src/ui/sdl3/sdl3_ui_driver.cpp
 @@ -350,6 +350,38 @@ struct SDL3UIDriver::State {
@@ -161,7 +161,17 @@ index 035393b..b62f165 100644
        case SDL_EVENT_DROP_FILE:
          if (event.drop.windowID == window_id) {
            FileDropEvent e(std::filesystem::path(event.drop.data));
-@@ -695,6 +735,12 @@ Result<NativeWindow> SDL3UIDriver::GetNativeWindow() const {
+@@ -422,6 +462,9 @@ Result<void> SDL3UIDriver::Initialize(IDriverContext& context) {
+   s.main_thread = std::this_thread::get_id();
+   REX_TRY_VOID(context.GetSettingsRegistry().Register(*this));
+   SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
++#if REX_PLATFORM_ANDROID
++  SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
++#endif
+   std::string driver = video_driver.Get();
+ #if REX_PLATFORM_MAC
+   if (driver.empty()) {
+@@ -695,6 +738,12 @@ Result<NativeWindow> SDL3UIDriver::GetNativeWindow() const {
    NativeWindow result;
    result.sdl = s.window;
    const SDL_PropertiesID props = SDL_GetWindowProperties(s.window);

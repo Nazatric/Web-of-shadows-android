@@ -1,7 +1,12 @@
 #include "hooks/ppc_interpreter.h"
 
+#include <algorithm>
 #include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace wos::hooks::ppc_interp {
 
@@ -110,6 +115,38 @@ bool TryWriteDouble(const GuestMemoryInterface& memory, uint32_t addr, double v)
   return memory.WriteU64(addr, bits);
 }
 
+uint16_t Swap16(uint16_t v) noexcept { return static_cast<uint16_t>((v >> 8) | (v << 8)); }
+
+uint32_t Swap32(uint32_t v) noexcept {
+  return ((v & 0x000000FFu) << 24) | ((v & 0x0000FF00u) << 8) | ((v & 0x00FF0000u) >> 8) |
+         ((v & 0xFF000000u) >> 24);
+}
+
+void UpdateFloatCompare(GuestState& state, uint32_t crf, double a, double b) noexcept {
+  if (std::isnan(a) || std::isnan(b)) {
+    state.cr[crf] = {0, 0, 0, 1};
+  } else if (a < b) {
+    state.cr[crf] = {1, 0, 0, 0};
+  } else if (a > b) {
+    state.cr[crf] = {0, 1, 0, 0};
+  } else {
+    state.cr[crf] = {0, 0, 1, 0};
+  }
+}
+
+uint64_t FloatToInt64BitsWord(double v, bool round_toward_zero) noexcept {
+  int32_t iw = 0;
+  if (std::isnan(v) || v <= static_cast<double>(std::numeric_limits<int32_t>::min())) {
+    iw = std::numeric_limits<int32_t>::min();
+  } else if (v >= static_cast<double>(std::numeric_limits<int32_t>::max())) {
+    iw = std::numeric_limits<int32_t>::max();
+  } else {
+    const double r = round_toward_zero ? std::trunc(v) : std::nearbyint(v);
+    iw = static_cast<int32_t>(r);
+  }
+  return 0xFFF8000000000000ull | static_cast<uint32_t>(iw);
+}
+
 }  // namespace
 
 InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface& memory,
@@ -121,6 +158,8 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
   state.pc = entry_pc;
 
   uint32_t call_depth = 0;
+  bool have_reservation = false;
+  uint32_t reservation_addr = 0;
 
   while (res.steps < max_steps) {
     if (state.pc == kReturnSentinel) {
@@ -506,6 +545,15 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
             state.gpr[rd] = packed;
             break;
           }
+          case 20: {  // lwarx
+            const uint32_t ea = EffectiveAddressIndexed(state, ra, rb);
+            const auto v = memory.ReadU32(ea);
+            if (!v) return unmapped();
+            state.gpr[rd] = *v;
+            have_reservation = true;
+            reservation_addr = ea;
+            break;
+          }
           case 21: {  // ldx
             const uint32_t ea = EffectiveAddressIndexed(state, ra, rb);
             const auto v = memory.ReadU64(ea);
@@ -592,6 +640,19 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
             }
             break;
           }
+          case 150: {  // stwcx.
+            const uint32_t ea = EffectiveAddressIndexed(state, ra, rb);
+            bool stored = false;
+            if (have_reservation && reservation_addr == ea) {
+              if (!memory.WriteU32(ea, static_cast<uint32_t>(state.gpr[rd]))) {
+                return unmapped();
+              }
+              stored = true;
+            }
+            have_reservation = false;
+            state.cr[0] = {0, 0, stored ? uint8_t{1} : uint8_t{0}, state.xer.so};
+            break;
+          }
           case 151: {  // stwx
             if (!memory.WriteU32(EffectiveAddressIndexed(state, ra, rb),
                                  static_cast<uint32_t>(state.gpr[rd]))) {
@@ -643,6 +704,21 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
             state.gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(*v)));
             break;
           }
+          case 371: {  // mftb / mftbu
+            const uint32_t tbr = ((insn >> 16) & 0x1Fu) | (((insn >> 11) & 0x1Fu) << 5);
+            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+            const uint64_t ticks = static_cast<uint64_t>(ns) / 20ull;  // 50 MHz Xbox 360 timebase
+            if (tbr == 268u) {
+              state.gpr[rd] = ticks;
+            } else if (tbr == 269u) {
+              state.gpr[rd] = (ticks >> 32) & 0xFFFFFFFFu;
+            } else {
+              return unsupported();
+            }
+            break;
+          }
           case 407: {  // sthx
             if (!memory.WriteU16(EffectiveAddressIndexed(state, ra, rb),
                                  static_cast<uint16_t>(state.gpr[rd]))) {
@@ -680,6 +756,12 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
             if (rc) UpdateCr0(state, static_cast<int64_t>(state.gpr[ra]));
             break;
           }
+          case 534: {  // lwbrx
+            const auto v = memory.ReadU32(EffectiveAddressIndexed(state, ra, rb));
+            if (!v) return unmapped();
+            state.gpr[rd] = Swap32(*v);
+            break;
+          }
           case 535: {  // lfsx
             double d = 0.0;
             if (!TryReadFloat32AsDouble(memory, EffectiveAddressIndexed(state, ra, rb), d)) {
@@ -708,6 +790,13 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
             state.fpr[rd] = d;
             break;
           }
+          case 662: {  // stwbrx
+            if (!memory.WriteU32(EffectiveAddressIndexed(state, ra, rb),
+                                 Swap32(static_cast<uint32_t>(state.gpr[rd])))) {
+              return unmapped();
+            }
+            break;
+          }
           case 663: {  // stfsx
             if (!TryWriteDoubleAsFloat32(memory, EffectiveAddressIndexed(state, ra, rb),
                                          state.fpr[rd])) {
@@ -719,6 +808,12 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
             if (!TryWriteDouble(memory, EffectiveAddressIndexed(state, ra, rb), state.fpr[rd])) {
               return unmapped();
             }
+            break;
+          }
+          case 790: {  // lhbrx
+            const auto v = memory.ReadU16(EffectiveAddressIndexed(state, ra, rb));
+            if (!v) return unmapped();
+            state.gpr[rd] = Swap16(*v);
             break;
           }
           case 792: {  // sraw
@@ -742,6 +837,13 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
             if (rc) UpdateCr0(state, static_cast<int64_t>(state.gpr[ra]));
             break;
           }
+          case 918: {  // sthbrx
+            if (!memory.WriteU16(EffectiveAddressIndexed(state, ra, rb),
+                                 Swap16(static_cast<uint16_t>(state.gpr[rd])))) {
+              return unmapped();
+            }
+            break;
+          }
           case 922: {  // extsh
             state.gpr[ra] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(state.gpr[rd])));
             if (rc) UpdateCr0(state, static_cast<int64_t>(state.gpr[ra]));
@@ -760,11 +862,16 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
           case 598:   // sync
           case 854:   // eieio
           case 982:   // icbi
-          case 1014:  // dcbz? wait: dcbz zeroes 32 bytes; keep unsupported if 1014, sync/isync are no-ops
-            if (xo == 1014) {
-              return unsupported();
+            break;
+          case 1014: {  // dcbz
+            const uint32_t ea = EffectiveAddressIndexed(state, ra, rb) & ~31u;
+            for (uint32_t off = 0; off < 32u; off += 8u) {
+              if (!memory.WriteU64(ea + off, 0ull)) {
+                return unmapped();
+              }
             }
             break;
+          }
           default: {
             // 9-bit XO instructions (OE bit is bit 21)
             switch (xo9) {
@@ -976,6 +1083,43 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
         }
         break;
       }
+      case 59: {  // Single-precision floating-point arithmetic
+        const uint32_t xo5 = (insn >> 1) & 0x1Fu;
+        const uint32_t frc = (insn >> 6) & 0x1Fu;
+        auto set_f32 = [&](double v) { state.fpr[rd] = static_cast<double>(static_cast<float>(v)); };
+        switch (xo5) {
+          case 18:  // fdivs
+            set_f32(state.fpr[ra] / state.fpr[rb]);
+            break;
+          case 20:  // fsubs
+            set_f32(state.fpr[ra] - state.fpr[rb]);
+            break;
+          case 21:  // fadds
+            set_f32(state.fpr[ra] + state.fpr[rb]);
+            break;
+          case 22:  // fsqrts
+            set_f32(std::sqrt(state.fpr[rb]));
+            break;
+          case 25:  // fmuls
+            set_f32(state.fpr[ra] * state.fpr[frc]);
+            break;
+          case 28:  // fmsubs
+            set_f32(state.fpr[ra] * state.fpr[frc] - state.fpr[rb]);
+            break;
+          case 29:  // fmadds
+            set_f32(state.fpr[ra] * state.fpr[frc] + state.fpr[rb]);
+            break;
+          case 30:  // fnmsubs
+            set_f32(-(state.fpr[ra] * state.fpr[frc] - state.fpr[rb]));
+            break;
+          case 31:  // fnmadds
+            set_f32(-(state.fpr[ra] * state.fpr[frc] + state.fpr[rb]));
+            break;
+          default:
+            return unsupported();
+        }
+        break;
+      }
       case 62: {  // std / stdu
         const uint32_t ds_xo = insn & 3u;
         if (ds_xo > 1) return unsupported();
@@ -986,10 +1130,88 @@ InterpretResult InterpretFunction(GuestState& state, const GuestMemoryInterface&
       }
       case 63: {
         const uint32_t xo = (insn >> 1) & 0x3FFu;
-        if (xo == 72) {  // fmr
-          state.fpr[rd] = state.fpr[rb];
-        } else {
-          return unsupported();
+        const uint32_t xo5 = (insn >> 1) & 0x1Fu;
+        const uint32_t frc = (insn >> 6) & 0x1Fu;
+        switch (xo) {
+          case 0:   // fcmpu
+          case 32:  // fcmpo
+            UpdateFloatCompare(state, (rd >> 2) & 7u, state.fpr[ra], state.fpr[rb]);
+            break;
+          case 12:  // frsp
+            state.fpr[rd] = static_cast<double>(static_cast<float>(state.fpr[rb]));
+            break;
+          case 14:  // fctiw
+          case 15: {  // fctiwz
+            const uint64_t bits = FloatToInt64BitsWord(state.fpr[rb], xo == 15);
+            std::memcpy(&state.fpr[rd], &bits, sizeof(bits));
+            break;
+          }
+          case 22:  // fsqrt
+            state.fpr[rd] = std::sqrt(state.fpr[rb]);
+            break;
+          case 40: {  // fneg
+            uint64_t bits = 0;
+            std::memcpy(&bits, &state.fpr[rb], sizeof(bits));
+            bits ^= (1ull << 63);
+            std::memcpy(&state.fpr[rd], &bits, sizeof(bits));
+            break;
+          }
+          case 72:  // fmr
+            state.fpr[rd] = state.fpr[rb];
+            break;
+          case 136: {  // fnabs
+            uint64_t bits = 0;
+            std::memcpy(&bits, &state.fpr[rb], sizeof(bits));
+            bits |= (1ull << 63);
+            std::memcpy(&state.fpr[rd], &bits, sizeof(bits));
+            break;
+          }
+          case 264: {  // fabs
+            uint64_t bits = 0;
+            std::memcpy(&bits, &state.fpr[rb], sizeof(bits));
+            bits &= ~(1ull << 63);
+            std::memcpy(&state.fpr[rd], &bits, sizeof(bits));
+            break;
+          }
+          case 583:  // mffs
+            state.fpr[rd] = 0.0;
+            break;
+          case 134:  // mtfsfi
+          case 711:  // mtfsf
+            break;
+          default:
+            switch (xo5) {
+              case 18:  // fdiv
+                state.fpr[rd] = state.fpr[ra] / state.fpr[rb];
+                break;
+              case 20:  // fsub
+                state.fpr[rd] = state.fpr[ra] - state.fpr[rb];
+                break;
+              case 21:  // fadd
+                state.fpr[rd] = state.fpr[ra] + state.fpr[rb];
+                break;
+              case 23:  // fsel
+                state.fpr[rd] = (state.fpr[ra] >= 0.0) ? state.fpr[frc] : state.fpr[rb];
+                break;
+              case 25:  // fmul
+                state.fpr[rd] = state.fpr[ra] * state.fpr[frc];
+                break;
+              case 28:  // fmsub
+                state.fpr[rd] = state.fpr[ra] * state.fpr[frc] - state.fpr[rb];
+                break;
+              case 29:  // fmadd
+                state.fpr[rd] = state.fpr[ra] * state.fpr[frc] + state.fpr[rb];
+                break;
+              case 30:  // fnmsub
+                state.fpr[rd] = -(state.fpr[ra] * state.fpr[frc] - state.fpr[rb]);
+                break;
+              case 31:  // fnmadd
+                state.fpr[rd] = -(state.fpr[ra] * state.fpr[frc] + state.fpr[rb]);
+                break;
+              default:
+                return unsupported();
+            }
+            break;
         }
         break;
       }

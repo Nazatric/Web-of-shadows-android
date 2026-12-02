@@ -118,6 +118,48 @@ GuestSnapshot SampleGuestSnapshot(const rex::kernel::GuestMemory& mem) noexcept 
     }
   }
 
+  if (const auto wr = TryLoadU8(mem, guest_addrs::kWorldReadyByteAddr)) {
+    s.world_ready_byte = *wr;
+  }
+  if (const auto fa = TryLoadU8(mem, guest_addrs::kFrontEndLoadFlagA)) {
+    s.fe_load_flag_a = *fa;
+  }
+  if (const auto fb = TryLoadU8(mem, guest_addrs::kFrontEndLoadFlagB)) {
+    s.fe_load_flag_b = *fb;
+  }
+  if (const auto game_ptr = TryLoadU32(mem, guest_addrs::kGameSingletonPtr)) {
+    s.game_ptr = *game_ptr;
+    if (IsPlausibleGuestPtr(*game_ptr)) {
+      if (const auto lst = TryLoadU32(mem, *game_ptr + guest_addrs::kGameLoadStateOffset)) {
+        s.game_load_state = *lst;
+      }
+      if (const auto sst = TryLoadU32(mem, *game_ptr + guest_addrs::kGameSubStateOffset)) {
+        s.game_sub_state = *sst;
+      }
+      if (const auto mst = TryLoadU32(mem, *game_ptr + guest_addrs::kGameMissionStateOffset)) {
+        s.game_mission_state = *mst;
+      }
+    }
+  }
+  if (const auto head = TryLoadU32(mem, guest_addrs::kDistrictJobListHead + 4u)) {
+    if (IsPlausibleGuestPtr(*head)) {
+      uint32_t cur = 0;
+      if (const auto first = TryLoadU32(mem, *head)) {
+        cur = *first;
+      }
+      for (int i = 0; i < 64 && IsPlausibleGuestPtr(cur) && cur != *head; ++i) {
+        if (const auto busy = TryLoadU32(mem, cur + 16u); busy && *busy == 1u) {
+          ++s.world_busy_nodes;
+        }
+        const auto next_node = TryLoadU32(mem, cur);
+        if (!next_node || *next_node == cur) {
+          break;
+        }
+        cur = *next_node;
+      }
+    }
+  }
+
   const auto fe = TryLoadU32(mem, guest_addrs::kIGOSystemFrontEnd);
   if (!fe || !IsPlausibleGuestPtr(*fe)) {
     return s;
@@ -130,6 +172,9 @@ GuestSnapshot SampleGuestSnapshot(const rex::kernel::GuestMemory& mem) noexcept 
   }
   if (const auto fe_active = TryLoadU8(mem, fe_ptr + guest_addrs::kFrontEndActiveOffset)) {
     s.frontend_active = *fe_active;
+  }
+  if (const auto fe_mask = TryLoadU32(mem, fe_ptr + guest_addrs::kFrontEndLoadMaskOffset)) {
+    s.fe_load_mask = *fe_mask;
   }
 
   if (const auto dialog = TryLoadU32(mem, fe_ptr + guest_addrs::kFrontEndDialogOffset)) {
@@ -209,8 +254,10 @@ void RefreshProcessGameState() noexcept {
   const GameUiMode prev_mode = g_mode.exchange(next_mode, std::memory_order_acq_rel);
   const bool prev_opt = g_in_options.exchange(next.in_options_menu, std::memory_order_acq_rel);
 
+  GuestSnapshot prev_snapshot{};
   {
     std::lock_guard lock(g_state_mutex);
+    prev_snapshot = g_snapshot;
     g_snapshot = next;
   }
 
@@ -224,6 +271,25 @@ void RefreshProcessGameState() noexcept {
         next.in_options_menu ? 1 : 0, next.map_or_upgrade_visible ? 1 : 0,
         next.dialog_visible ? 1 : 0, next.movie_state, next.bink_stream_handle,
         next.cutscene_active_byte, next.cutscene_mgr_playing);
+  }
+  const bool load_gate_changed =
+      next.game_ptr != prev_snapshot.game_ptr ||
+      next.game_load_state != prev_snapshot.game_load_state ||
+      next.game_sub_state != prev_snapshot.game_sub_state ||
+      next.game_mission_state != prev_snapshot.game_mission_state ||
+      next.world_ready_byte != prev_snapshot.world_ready_byte ||
+      next.world_busy_nodes != prev_snapshot.world_busy_nodes ||
+      next.fe_load_flag_a != prev_snapshot.fe_load_flag_a ||
+      next.fe_load_flag_b != prev_snapshot.fe_load_flag_b ||
+      next.fe_load_mask != prev_snapshot.fe_load_mask;
+  if ((next_mode == GameUiMode::kLoading || prev_mode == GameUiMode::kLoading) &&
+      (next_mode != prev_mode || load_gate_changed)) {
+    REXLOG_INFO(
+        "wos: load gate state={} sub={} mission={} world_ready={} busy_nodes={} fe_flags={}/{} "
+        "mask=0x{:X} game=0x{:08X}",
+        next.game_load_state, next.game_sub_state, next.game_mission_state, next.world_ready_byte,
+        next.world_busy_nodes, next.fe_load_flag_a, next.fe_load_flag_b, next.fe_load_mask,
+        next.game_ptr);
   }
 }
 
