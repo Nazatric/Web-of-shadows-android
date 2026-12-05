@@ -8,8 +8,8 @@ record of what it found and changed. Do not redo the reverse engineering from sc
 
 ## 1. TL;DR
 
-- Repo: `Nazatric/Web-of-shadows-android`, branch **`android-port`**, HEAD **`433bd47`** (this
-  session's commit; `4d77331` before it).
+- Repo: `Nazatric/Web-of-shadows-android`, branch **`android-port`**, HEAD **`8d3c9af`** (this
+  session's commits: `433bd47` touch, `581b1bb` docs, `8d3c9af` CPU diagnostic; `4d77331` before).
 - The port runs: launcher, ISO extraction, Bink intro, menus, in-engine cutscene, and it renders.
   The Mali black-screen bug is fixed (`aec32e8`).
 - The one big blocker: **`NEW GAME` → `LOADING…` does not reach gameplay.** The title sits at
@@ -81,7 +81,7 @@ After that: silence. That silence is the thing to explain.
 
 ---
 
-## 4. What changed this session (`433bd47`)
+## 4. What changed this session (`433bd47`, `8d3c9af`)
 
 All of this is committed and pushed to `android-port`.
 
@@ -167,7 +167,7 @@ clang++ -std=c++23 -O1 -Isrc \
   && /data/user/0/com.oc.ide/files/usr/tmp/wos_runtime_test
 ```
 
-Both pass at `433bd47` (`touch tests passed`, `unresolved_hook_test: all checks passed`).
+Both pass at `8d3c9af` (`touch tests passed`, `unresolved_hook_test: all checks passed`).
 CI also runs the full SDK build, the touch tests, the fiber tests, the Android unit tests, and the
 Windows build.
 
@@ -189,9 +189,11 @@ Get the artifact with the GitHub MCP tools (`actions_list`, `get_job_logs`, down
 `Spiderman-Web-Of-Shadows-Android-ARM64.apk`; the `-debug.apk` is the debuggable twin. Install with
 `android install <apk>` when Shizuku is active, or ask the user.
 
-Last known good build before this commit: `aec32e8`, CI run `46908174187`, APK 28,310,116 bytes,
-SHA-256 `be7444a4a6fd1aa71cfe454c1fa7b3a7c7cfb3fcf27bb0a42c7c2391c0351d25` (staged at
-`/sdcard/Download/Spiderman-Web-Of-Shadows-Android-ARM64.apk`).
+Last known good build: `8d3c9af`, CI run `47493036633` (all jobs green). APK 28,336,784 bytes,
+SHA-256 `ff2a54f35a18728aaa2b0dc2b9222b1e3951d15b664c306cb40b8af67233f3e5`, staged at
+`/sdcard/Download/Spiderman-Web-Of-Shadows-Android-ARM64.apk`. The previous green build (`aec32e8`,
+run `46908174187`) was 28,310,116 bytes, SHA-256
+`be7444a4a6fd1aa71cfe454c1fa7b3a7c7cfb3fcf27bb0a42c7c2391c0351d25`.
 
 ---
 
