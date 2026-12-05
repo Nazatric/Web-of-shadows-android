@@ -226,6 +226,36 @@ Changes in this build:
     district-pack slot the state-4 gate waits on; `-` means the chain is not a plausible pointer.
     If the accessor does not have that shape, the raw instruction words are printed instead.
 
+### What the job tick actually requires (read this before touching the stall)
+
+`0x826A6870` is the job tick; its switch is on `job + 0x18`:
+
+```
+state 1  -> 0x8296BE10 (abort/cleanup path)
+state 2  -> 0x826A6928
+state 3  -> 0x826A68A8 (runs slot 0 then slot 4)
+other    -> return
+```
+
+The state-2 branch is the one that matters:
+
+```
+lwz  r11,0(r31)        ; job vtable
+lwz  r10,0(r11)        ; slot 0 = "do work"
+mtctr r10 ; bctrl      ; r3 = job, r4 = owner
+rlwinm r9,r3,0,24,31   ; r9 = r3 & 0xFF
+cmpwi  r9,0
+bne    unlock          ; NON-ZERO -> stay in state 2, try again next tick
+stw    4,0x18(r31)     ; ZERO     -> state 4 (finished)
+```
+
+So **the job advances to state 4 only when its `slot 0` returns `(r3 & 0xFF) == 0`.** Earlier notes
+in this repo said the opposite ("only when non-zero"); that was wrong. `jobs=9:2` in the log means
+the district-pack job is calling `slot 0` every tick and being told "not finished / failed". The
+job's vtable slot 0 is therefore the function to disassemble, and the value it returns is the
+progress/error code to explain. It is not a missing file: `game/packs/MEGACITY.XEPACK` and
+`ACT1.XEPACK` both exist, and `amalga.toc` lists them.
+
 Read the two new fields together:
 
 | `jobs=9:…` | `threads=` | Interpretation |
