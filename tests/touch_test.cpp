@@ -412,13 +412,37 @@ void TestContextUiModes() {
   state.SetUiContext(GameUiMode::kMenu, menu_snap, 2850);
 
   // Tap 4th menu option row (VIBRATION, y ~ 0.665) from selected=0 -> steps down 3 times then kA.
+  // The title polls input at its own pace, so the queued steps are asserted until a poll reads
+  // them; walk the queue slowly and check the sequence of buttons the title would see.
   state.PointerDown(4, 0.30f * w, 0.665f * h, 2900);
   state.PointerUp(4, 2910);
-  Check(state.ReadAt(2920).buttons == kDPadDown, "menu tap step 1 sends DPadDown");
-  Check(state.ReadAt(2970).buttons == 0, "menu tap release gap between steps");
-  Check(state.ReadAt(3010).buttons == kDPadDown, "menu tap step 2 sends DPadDown");
-  Check(state.ReadAt(3200).buttons == kA, "menu tap ends with kA confirm");
-  Check(state.ReadAt(3400).buttons == 0, "menu tap sequence completes cleanly");
+  std::vector<uint16_t> menu_sequence;
+  for (int i = 0; i < 24; ++i) {
+    menu_sequence.push_back(state.ReadAt(2920 + i * 60).buttons);
+  }
+  int down_runs = 0;
+  bool prev_down = false;
+  bool saw_confirm = false;
+  for (uint16_t buttons : menu_sequence) {
+    const bool down = (buttons & kDPadDown) != 0;
+    if (down && !prev_down) {
+      ++down_runs;
+    }
+    if ((buttons & kA) != 0) {
+      saw_confirm = true;
+    }
+    prev_down = down;
+  }
+  uint16_t last_nonzero = 0;
+  for (uint16_t buttons : menu_sequence) {
+    if (buttons != 0) {
+      last_nonzero = buttons;
+    }
+  }
+  Check(down_runs == 3, "menu tap queues one DPadDown per row, separated by releases");
+  Check(saw_confirm, "menu tap ends with kA confirm");
+  Check((last_nonzero & kA) != 0, "kA confirm is the last edge of the menu tap");
+  Check(menu_sequence.back() == 0, "menu tap sequence completes cleanly");
 
   // Swipe up in menu -> queues DPadUp without kA confirm.
   state.PointerDown(5, 0.45f * w, 0.70f * h, 3450);

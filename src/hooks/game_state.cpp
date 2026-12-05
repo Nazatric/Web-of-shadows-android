@@ -4,12 +4,17 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include <rex/kernel/guest_memory.h>
 #include <rex/kernel/title_runtime.h>
@@ -128,6 +133,135 @@ ProcIo SampleProcIo() noexcept {
     }
   }
   return io;
+}
+
+// CPU ticks per host thread, busiest first, as "tid:name:ticks". The loading gate waits on a guest
+// job, and a job that never completes is almost always a worker thread that spins or sleeps
+// forever. Naming the busy threads separates "the loader thread is running but its work returns
+// nothing" from "the loader thread is blocked and a different thread is spinning". Empty where
+// /proc is absent.
+std::string SampleThreadCpu() noexcept {
+  struct Entry {
+    int tid = 0;
+    std::string name;
+    uint64_t ticks = 0;
+  };
+  static std::unordered_map<int, uint64_t> last_ticks;
+  std::vector<Entry> busy;
+  std::error_code ec;
+  const std::filesystem::path task_dir("/proc/self/task");
+  for (auto it = std::filesystem::directory_iterator(task_dir, ec);
+       !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+    const std::string dir_name = it->path().filename().string();
+    const int tid = std::atoi(dir_name.c_str());
+    if (tid <= 0) {
+      continue;
+    }
+    std::ifstream stat_file(it->path() / "stat");
+    std::string line;
+    if (!stat_file || !std::getline(stat_file, line)) {
+      continue;
+    }
+    const std::size_t open = line.find('(');
+    const std::size_t close = line.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close < open) {
+      continue;
+    }
+    uint64_t ticks = 0;
+    std::istringstream fields(line.substr(close + 1));
+    std::string field;
+    for (int index = 0; index < 13 && fields >> field; ++index) {
+      if (index == 11 || index == 12) {
+        ticks += std::strtoull(field.c_str(), nullptr, 10);
+      }
+    }
+    const auto prev = last_ticks.find(tid);
+    const uint64_t delta = prev == last_ticks.end() ? 0 : ticks - prev->second;
+    last_ticks[tid] = ticks;
+    if (delta == 0) {
+      continue;
+    }
+    Entry entry;
+    entry.tid = tid;
+    entry.name = line.substr(open + 1, close - open - 1);
+    entry.ticks = delta;
+    busy.push_back(std::move(entry));
+  }
+  std::sort(busy.begin(), busy.end(),
+            [](const Entry& a, const Entry& b) { return a.ticks > b.ticks; });
+  std::string out;
+  for (std::size_t index = 0; index < busy.size() && index < 4; ++index) {
+    if (!out.empty()) {
+      out += ' ';
+    }
+    out += std::to_string(busy[index].tid);
+    out += ':';
+    out += busy[index].name;
+    out += ':';
+    out += std::to_string(busy[index].ticks);
+  }
+  return out;
+}
+
+// The title's slot accessor 0x82675680 takes a slot index (0..15) and returns a pointer to the
+// slot. The load gate at state 4 polls slot 9 (the district pack) and waits for
+// `slot[+0x0C] -> [+0] -> [+0x18] == 4`. The accessor is a leaf built from `lis`/`addi` plus an
+// indexed load, so recovering its base lets the log print every slot's job state without a
+// disassembler. Returns an empty string when the code does not look like that shape.
+std::string DescribeLoadSlots(const rex::kernel::GuestMemory& mem) noexcept {
+  constexpr uint32_t kSlotAccessor = 0x82675680u;
+  uint32_t base = 0;
+  bool have_base = false;
+  std::string words;
+  for (int index = 0; index < 6; ++index) {
+    const auto word = TryLoadU32(mem, kSlotAccessor + static_cast<uint32_t>(index) * 4u);
+    if (!word) {
+      break;
+    }
+    if (!words.empty()) {
+      words += ' ';
+    }
+    char hex[16];
+    std::snprintf(hex, sizeof(hex), "%08X", *word);
+    words += hex;
+    const uint32_t insn = *word;
+    const uint32_t op = insn >> 26;
+    const uint32_t rd = (insn >> 21) & 31u;
+    const uint32_t ra = (insn >> 16) & 31u;
+    const auto imm = static_cast<int32_t>(static_cast<int16_t>(insn & 0xFFFFu));
+    if (op == 15 && !have_base) {
+      base = static_cast<uint32_t>(imm) << 16;
+      have_base = true;
+    } else if (op == 14 && have_base && ra == rd) {
+      base = static_cast<uint32_t>(static_cast<int32_t>(base) + imm);
+      break;
+    } else if (op != 14) {
+      break;
+    }
+  }
+  if (!have_base) {
+    return "wos: load slots: accessor words " + words;
+  }
+  char head[64];
+  std::snprintf(head, sizeof(head), "wos: load slots base=0x%08X words=", base);
+  std::string out = std::string(head) + words + " jobs=";
+  for (uint32_t index = 0; index < 16; ++index) {
+    if (index != 0) {
+      out += ' ';
+    }
+    out += std::to_string(index);
+    out += ':';
+    const auto slot = TryLoadU32(mem, base + index * 4u);
+    const auto object = slot ? TryLoadU32(mem, *slot + 12u) : std::nullopt;
+    const auto job = object ? TryLoadU32(mem, *object) : std::nullopt;
+    const auto state = job ? TryLoadU32(mem, *job + 24u) : std::nullopt;
+    if (slot && object && job && state && *state <= 8u) {
+      out += std::to_string(*state);
+    } else {
+      out += '-';
+    }
+  }
+  return out;
 }
 
 }  // namespace
@@ -350,10 +484,12 @@ void RefreshProcessGameState() noexcept {
     using clock = std::chrono::steady_clock;
     static clock::time_point loading_since{};
     static clock::time_point last_report{};
+    static bool logged_slots = false;
     const clock::time_point now = clock::now();
     if (prev_mode != GameUiMode::kLoading) {
       loading_since = now;
       last_report = clock::time_point{};
+      logged_slots = false;
     }
     if (now - last_report >= std::chrono::seconds(1)) {
       const auto held_ms =
@@ -367,12 +503,24 @@ void RefreshProcessGameState() noexcept {
       last_io = io;
       have_last_io = true;
       last_report = now;
+      const std::string threads = SampleThreadCpu();
       REXLOG_INFO(
           "wos: loading {} ms: state={} sub={} mission={} world_ready={} busy_nodes={} "
-          "fe_flags={}/{} mask=0x{:X} io_read+={} io_write+={} cpu+={}",
+          "fe_flags={}/{} mask=0x{:X} io_read+={} io_write+={} cpu+={} threads={}",
           held_ms, next.game_load_state, next.game_sub_state, next.game_mission_state,
           next.world_ready_byte, next.world_busy_nodes, next.fe_load_flag_a, next.fe_load_flag_b,
-          next.fe_load_mask, read_delta, write_delta, cpu_delta);
+          next.fe_load_mask, read_delta, write_delta, cpu_delta, threads);
+      // Print the slot table once per loading screen: the gate's decision is a single job state
+      // and this names it, so the next run does not need another round of reverse engineering.
+      if (!logged_slots) {
+        logged_slots = true;
+        if (rex::kernel::GuestMemory* mem = REX_GUEST_MEMORY()) {
+          const std::string slots = DescribeLoadSlots(*mem);
+          if (!slots.empty()) {
+            REXLOG_INFO("{}", slots);
+          }
+        }
+      }
     }
   }
 }

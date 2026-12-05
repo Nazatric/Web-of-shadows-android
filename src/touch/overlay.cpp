@@ -423,13 +423,15 @@ void TouchOverlay::DrawContextUi(ImGuiIO& io, const DrawList& list) {
   const float font_size = ImGui::GetFontSize() * 0.95f;
   const bool sprites_ok = atlas_.Ensure();
 
-  if (list.ui_mode == wos::hooks::GameUiMode::kStartScreen && list.start_ripple_active) {
+  if (list.start_ripple_active) {
     const float t = 1.0f - list.start_ripple_alpha;
     const float radius =
         (24.0f + 92.0f * t) * std::max(1.0f, io.DisplayFramebufferScale.x * 0.5f);
     const ImVec2 center(list.start_ripple_nx * w, list.start_ripple_ny * h);
     dl.AddCircle(center, radius,
-                 WithAlpha(IM_COL32(255, 255, 255, 255), list.start_ripple_alpha * 0.85f), 0, 3.0f);
+                 WithAlpha(IM_COL32(120, 210, 255, 255), list.start_ripple_alpha * 0.85f), 0, 3.0f);
+    dl.AddCircleFilled(center, 10.0f * std::max(1.0f, io.DisplayFramebufferScale.x * 0.5f),
+                       WithAlpha(IM_COL32(255, 255, 255, 255), list.start_ripple_alpha * 0.35f));
   }
 
   float hud_alpha = std::clamp(list.opacity, 0.35f, 0.95f);

@@ -197,6 +197,48 @@ run `46908174187`) was 28,310,116 bytes, SHA-256
 
 ---
 
+## 6b. What the 2026-12-05 evening build changed
+
+Device run `LOGS/Spiderman Web Of Shadows_008.log` (13:18) settled the loading question's shape:
+after `NEW GAME` the gate sits at `state=4 sub=0 mask=0x8` for minutes, `io_read+` is ~3 KB/s,
+`io_write+` ~7 KB/s and `cpu+` is 400-570 ticks/s — i.e. **four to five host cores spinning, no
+streaming**. `sub` touches 3 and falls back to 0 within ~100 ms, so the district-pack load is
+issued and then abandoned; state 4 never sees `slot9 -> +0x0C -> +0 -> +0x18 == 4`.
+
+Changes in this build:
+
+- **Menu input no longer loses steps.** `QueueMenuAction` and the menu-row tap path queued their
+  D-pad steps with `min_reads = 0`. `PumpPulsesLocked` drops a pulse at the first poll after its
+  wall-clock window, so a title polling slower than the 55 ms window silently ate the step. Every
+  menu step and release gap is now queued with `min_reads = 1`, so it is delivered to at least one
+  poll before it can expire. Menu confirm hold is 160 ms, steps 70 ms, gaps 45 ms.
+- **A re-tap always shows a released edge.** The re-tap gap is 50 ms plus one guaranteed read
+  (was 35 ms with no read floor), so the title cannot see two taps as one long hold.
+- **Every tap draws a ripple**, in every mode (it used to be start-screen only), and a mode change
+  no longer cancels it. The title's own transitions take several frames; the ripple is the
+  acknowledgement under the finger.
+- **New diagnostics** (the point of this build):
+  - `wos: loading … threads=<tid>:<comm>:<ticks> …` — the four busiest host threads by CPU delta.
+    This names the thread that spins, instead of only knowing that 4.5 cores are busy.
+  - `wos: load slots base=0x… words=… jobs=0:- 1:- … 9:2 …` — printed once per loading screen.
+    It decodes the leaf accessor at `0x82675680` (`lis`/`addi` + indexed load), recovers the slot
+    table base, and prints each slot's job state (`slot -> +0x0C -> +0 -> +0x18`). `9:` is the
+    district-pack slot the state-4 gate waits on; `-` means the chain is not a plausible pointer.
+    If the accessor does not have that shape, the raw instruction words are printed instead.
+
+Read the two new fields together:
+
+| `jobs=9:…` | `threads=` | Interpretation |
+| --- | --- | --- |
+| `2` | one thread at ~90% | The pack job is running but its work step keeps returning 0 (the virtual call the earlier research found). The job object and its vtable are then the thing to disassemble. |
+| `0` or `-` | several threads spinning | The job was never started or was aborted; find who should set it to 2 (the queueing path in `0x828b3a38`). |
+| `4` | — | The job finished but the gate did not advance: a different bug (the state-4 comparison or the `game` pointer). |
+
+`DescribeLoadSlots` is pure guest-memory reading and is safe to keep; delete it once the stall is
+fixed if the log noise is unwanted.
+
+---
+
 ## 7. Next steps, in order
 
 1. **Build and run the current HEAD.** The new log lines are the whole point.

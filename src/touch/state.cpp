@@ -19,12 +19,15 @@ namespace {
 constexpr int kLeftStick = 0;
 constexpr int kRightStick = 1;
 
-constexpr int64_t kTapConfirmMinPulseMs = 115;
+constexpr int64_t kTapConfirmMinPulseMs = 130;
 constexpr int64_t kStartPulseMs = 135;
-constexpr int64_t kRetapGapMs = 35;
-constexpr int64_t kMenuStepHoldMs = 55;
-constexpr int64_t kMenuStepGapMs = 35;
-constexpr int64_t kMenuConfirmHoldMs = 115;
+// A second press of the same pill must show the title at least one released poll, otherwise the
+// title keeps seeing one long hold and ignores the repeat. The gap is both a wall-clock floor and
+// one guaranteed read, so it survives the slowest UI polling seen on device (~7 Hz).
+constexpr int64_t kRetapGapMs = 50;
+constexpr int64_t kMenuStepHoldMs = 70;
+constexpr int64_t kMenuStepGapMs = 45;
+constexpr int64_t kMenuConfirmHoldMs = 160;
 constexpr int64_t kStartRippleDurationMs = 320;
 constexpr size_t kMaxQueuedPulses = 24;
 
@@ -246,9 +249,6 @@ void ControlState::SetUiContext(wos::hooks::GameUiMode mode,
     if (mode != wos::hooks::GameUiMode::kCutscene) {
       cutscene_controls_until_ms_ = 0;
     }
-    if (mode != wos::hooks::GameUiMode::kStartScreen) {
-      start_ripple_until_ms_ = 0;
-    }
     // Discard stale D-pad navigation queues if we left menu/start mode.
     if (mode == wos::hooks::GameUiMode::kGameplay || mode == wos::hooks::GameUiMode::kCutscene) {
       PumpPulsesLocked(now_ms);
@@ -304,11 +304,11 @@ void ControlState::QueueMenuAction(const wos::hooks::MenuTapAction& action, int6
   const int steps = std::clamp(std::abs(action.dpad_steps), 0, 8);
   const uint16_t dir = action.dpad_steps >= 0 ? kDPadDown : kDPadUp;
   for (int i = 0; i < steps; ++i) {
-    QueuePulseLocked(dir, kMenuStepHoldMs, now_ms, 0);
-    QueuePulseLocked(0, kMenuStepGapMs, now_ms, 0);
+    QueuePulseLocked(dir, kMenuStepHoldMs, now_ms, 1);
+    QueuePulseLocked(0, kMenuStepGapMs, now_ms, 1);
   }
   if (action.send_confirm) {
-    QueuePulseLocked(kA, kMenuConfirmHoldMs, now_ms, 0);
+    QueuePulseLocked(kA, kMenuConfirmHoldMs, now_ms, 1);
   }
 }
 
@@ -455,6 +455,11 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t no
 
   const float nx = std::clamp(x / width_, 0.0f, 1.0f);
   const float ny = std::clamp(y / height_, 0.0f, 1.0f);
+  // Every tap gets an immediate ripple, in every mode: the title's own transitions take several
+  // frames, and without an answer under the finger a working tap feels like a dropped one.
+  start_ripple_nx_ = nx;
+  start_ripple_ny_ = ny;
+  start_ripple_until_ms_ = now_ms + kStartRippleDurationMs;
   if (!ui_blocker_.Empty() && ui_blocker_.Contains(nx, ny)) {
     UiPointer blocked;
     blocked.down_x = x;
@@ -684,11 +689,11 @@ void ControlState::PointerUp(uint32_t pointer_id, int64_t now_ms) {
         const int steps = std::clamp(std::abs(action.dpad_steps), 0, 8);
         const uint16_t dir = action.dpad_steps >= 0 ? kDPadDown : kDPadUp;
         for (int i = 0; i < steps; ++i) {
-          QueuePulseLocked(dir, kMenuStepHoldMs, now_ms, 0);
-          QueuePulseLocked(0, kMenuStepGapMs, now_ms, 0);
+          QueuePulseLocked(dir, kMenuStepHoldMs, now_ms, 1);
+          QueuePulseLocked(0, kMenuStepGapMs, now_ms, 1);
         }
         if (action.send_confirm) {
-          QueuePulseLocked(kA, kMenuConfirmHoldMs, now_ms, 0);
+          QueuePulseLocked(kA, kMenuConfirmHoldMs, now_ms, 1);
         }
       }
     }
@@ -861,7 +866,7 @@ DrawList ControlState::SnapshotAt(int64_t now_ms) const {
     const int64_t remaining = cutscene_controls_until_ms_ - now_ms;
     list.cutscene_hud_alpha = remaining < 600 ? std::clamp(static_cast<float>(remaining) / 600.0f, 0.0f, 1.0f) : 1.0f;
   }
-  if (ui_mode_ == wos::hooks::GameUiMode::kStartScreen && now_ms < start_ripple_until_ms_) {
+  if (now_ms < start_ripple_until_ms_) {
     list.start_ripple_active = true;
     list.start_ripple_nx = start_ripple_nx_;
     list.start_ripple_ny = start_ripple_ny_;
