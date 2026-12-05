@@ -40,6 +40,12 @@ Shapes: `button_bean`, `button_circle`, `button_circle_wide`, `button_diamond`,
 (except the nub letter variants, which share `joystick_circle_nub_highlight` and
 `joystick_hexagon_nub_highlight`).
 
+Touch gestures (from `kenney_input-prompts_1.5.zip`, `Touch/Vector/`, the same CC0 pack):
+`touch_tap`, `touch_tap_double`, `touch_tap_hold`, `touch_swipe_left`, `touch_swipe_right`,
+`touch_swipe_up`, `touch_swipe_down`, `touch_hand_open`, `touch_two`. The overlay uses them for the
+touch-mode contextual prompts (select, skip, back, save, prev/next, pause) so a player holding only
+the phone never sees a gamepad letter.
+
 Icons: `icon_arrow`, `icon_arrow_curved`, `icon_arrow_rotate`, `icon_burst`, `icon_button_a/b/l/r/x/y`,
 `icon_checkmark`, `icon_cog`, `icon_cross`, `icon_crosshair`, `icon_fire`, `icon_hand`, `icon_jump`,
 `icon_key`, `icon_lock`, `icon_menu`, `icon_microphone`, `icon_money`, `icon_music`,
