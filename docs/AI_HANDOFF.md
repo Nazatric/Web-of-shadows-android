@@ -116,10 +116,17 @@ Once a second while the mode is `kLoading`:
 
 ```
 wos: loading 1234 ms: state=4 sub=3 mission=0 world_ready=1 busy_nodes=0
-     fe_flags=0/0 mask=0x8 io_read+=65536 io_write+=0
+     fe_flags=0/0 mask=0x8 io_read+=65536 io_write+=0 cpu+=37
 ```
 
-`io_read+` is the `rchar` delta from `/proc/self/io`. Climbing = still streaming; flat = waiting.
+`io_read+` is the `rchar` delta from `/proc/self/io`; `cpu+` is the process's `utime+stime` delta
+from `/proc/self/stat` (ticks, usually 100 per second per core). Together they say which kind of
+wait it is:
+
+- `io_read+` climbing → still streaming; the load is slow, not stuck.
+- `io_read+` flat, `cpu+` climbing → a guest thread is spinning on a condition that never comes.
+- `io_read+` flat, `cpu+` ~0 → blocked on a thread/fence/callback that is never run.
+
 This is the key line for the next session.
 
 ### SDK patch (`patches/rexglue-sdk/0012-xam-curl-stubs-return-success.patch`)
@@ -195,12 +202,14 @@ SHA-256 `be7444a4a6fd1aa71cfe454c1fa7b3a7c7cfb3fcf27bb0a42c7c2391c0351d25` (stag
    - `io_read+` climbing steadily → the title is streaming; wait longer, and check whether it
      eventually advances (`state`/`sub`/`mask` changing). If it does, the "stall" is just slow I/O
      on the phone; look at read sizes and consider the ISO/extraction path.
-   - `io_read+` flat and `state=4 sub=3` forever → a guest wait. Then reverse the load machine:
+   - `io_read+` flat, `cpu+` climbing → a guest spin-wait. Then reverse the load machine:
      the game singleton is `*(0x82F67430)`, load state `+0x268`, substate `+0x290`, mask `+0x2D4`;
      `world_ready` is `0x82CD8BC1` and `fe_flags` are `0x82DBBD55/56`. Prior research in
      `Gemini 4hydrogen memories.md` already disassembled `PumpJobs` (`0x826AAF58`) and
-     `0x826AAD08`; continue from there. Check whether the port's fiber/thread handling ever runs
-     the job that should flip `sub`.
+     `0x826AAD08`; continue from there. It found a job whose virtual call returns zero, leaving the
+     job state at 2 instead of 4, and slot lookups returning zero during job processing.
+   - `io_read+` flat, `cpu+` ~0 → blocked. Look for a missing wake-up: a guest thread that is
+     waiting on a callback the port never runs (fiber/thread handoff), or a fence.
 3. **Confirm touch on device.** Tap a menu item once and look for
    `touch: pointer down in menu -> ui_menu_confirm`; if the line says `(miss)`, the coordinates or
    the pill layout are wrong; if there is no line at all, the SDL touch event never reached the
@@ -219,7 +228,7 @@ SHA-256 `be7444a4a6fd1aa71cfe454c1fa7b3a7c7cfb3fcf27bb0a42c7c2391c0351d25` (stag
 | --- | --- |
 | `wos: ui mode A -> B (fe=… state=… …)` | Classification changed; includes every widget flag. |
 | `wos: load gate state=… sub=… mask=…` | A load-barrier field changed. |
-| `wos: loading N ms: … io_read+=…` | Once a second on the loading screen; the hang-vs-slow answer. |
+| `wos: loading N ms: … io_read+=… cpu+=…` | Once a second on the loading screen; the hang-vs-slow answer. |
 | `touch: pointer down in M -> X` | Where a tap went (`(miss)`, `(ignored: no UI in this mode)`). |
 | `touch: input switched to touch/controller prompts` | Modality changed. |
 | `touch: sprite atlas WxH registered` | Atlas loaded (4096x4140 now). |

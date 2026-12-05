@@ -4,9 +4,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 
 #include <rex/kernel/guest_memory.h>
@@ -83,12 +85,15 @@ std::optional<uint32_t> ResolveOptionsStructPtr(const rex::kernel::GuestMemory& 
   return *opts;
 }
 
-// Bytes this process has read/written through syscalls, from /proc/self/io. A loading screen that
-// keeps reading is working; one whose counts do not move is waiting on something else. Returns
-// {0, 0} where /proc is unavailable.
+// Bytes this process has read/written through syscalls (from /proc/self/io) and the CPU ticks it
+// has burned (utime+stime from /proc/self/stat). A loading screen that keeps reading is working;
+// one whose counts do not move is waiting on something else. CPU ticks separate the two kinds of
+// wait: climbing ticks mean a guest thread is spinning on a condition, flat ticks mean it is
+// blocked (fence, thread, or a callback that is never run). Returns zeros where /proc is absent.
 struct ProcIo {
   uint64_t read_chars = 0;
   uint64_t write_chars = 0;
+  uint64_t cpu_ticks = 0;
 };
 
 ProcIo SampleProcIo() noexcept {
@@ -104,6 +109,22 @@ ProcIo SampleProcIo() noexcept {
       io.read_chars = value;
     } else if (key == "wchar:") {
       io.write_chars = value;
+    }
+  }
+  // /proc/self/stat: the comm field is in parentheses and may contain spaces, so parse after the
+  // last ')'. utime and stime are the 12th and 13th space-separated fields after it.
+  std::ifstream stat_file("/proc/self/stat");
+  std::string line;
+  if (stat_file && std::getline(stat_file, line)) {
+    const std::size_t close = line.rfind(')');
+    if (close != std::string::npos) {
+      std::istringstream fields(line.substr(close + 1));
+      std::string field;
+      for (int index = 0; index < 13 && fields >> field; ++index) {
+        if (index == 11 || index == 12) {
+          io.cpu_ticks += std::strtoull(field.c_str(), nullptr, 10);
+        }
+      }
     }
   }
   return io;
@@ -342,15 +363,16 @@ void RefreshProcessGameState() noexcept {
       static bool have_last_io = false;
       const uint64_t read_delta = have_last_io ? io.read_chars - last_io.read_chars : 0;
       const uint64_t write_delta = have_last_io ? io.write_chars - last_io.write_chars : 0;
+      const uint64_t cpu_delta = have_last_io ? io.cpu_ticks - last_io.cpu_ticks : 0;
       last_io = io;
       have_last_io = true;
       last_report = now;
       REXLOG_INFO(
           "wos: loading {} ms: state={} sub={} mission={} world_ready={} busy_nodes={} "
-          "fe_flags={}/{} mask=0x{:X} io_read+={} io_write+={}",
+          "fe_flags={}/{} mask=0x{:X} io_read+={} io_write+={} cpu+={}",
           held_ms, next.game_load_state, next.game_sub_state, next.game_mission_state,
           next.world_ready_byte, next.world_busy_nodes, next.fe_load_flag_a, next.fe_load_flag_b,
-          next.fe_load_mask, read_delta, write_delta);
+          next.fe_load_mask, read_delta, write_delta, cpu_delta);
     }
   }
 }
