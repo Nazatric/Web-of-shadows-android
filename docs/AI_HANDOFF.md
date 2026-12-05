@@ -237,6 +237,19 @@ Read the two new fields together:
 `DescribeLoadSlots` is pure guest-memory reading and is safe to keep; delete it once the stall is
 fixed if the log noise is unwanted.
 
+### Prompts now speak touch
+
+The `(A) NAVIGATE  (B) SELECT  (Y) STORAGE DEVICE` row in the menu is a **baked glyph texture drawn
+by the title**, not our overlay (see `docs/RE_CONTROLS.md`), so it cannot be edited by changing our
+pill icons. `TouchOverlay::DrawContextUi` now covers that row, while touch is the active modality,
+with a rounded strip at `x 0.190..0.620`, `y 0.842..0.912` (normalized to the game viewport) that
+repeats the menu verbs using the icons of the pills that are actually on screen. The entries are
+taken from `ui_menu_confirm` / `ui_menu_back` / `ui_menu_storage` (and the loading-screen
+`ui_load_*` pills), so the legend follows the current menu and the current input modality instead
+of hardcoding labels. With a controller the strip is not drawn: then the title's own glyphs are
+correct. A full fix would replace the glyph textures themselves through a texture-upload hook,
+which is the remaining cosmetic gap for gameplay HUD prompts (e.g. "(A) Web Swing").
+
 ---
 
 ## 7. Next steps, in order

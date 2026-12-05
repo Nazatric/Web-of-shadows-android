@@ -208,6 +208,55 @@ void PopNativeCardStyle() {
   ImGui::PopStyleVar(10);
 }
 
+struct LegendEntry {
+  const char* icon;
+  const char* label;
+};
+
+// The title's own prompt row ("(A) NAVIGATE  (B) SELECT  (Y) STORAGE DEVICE") is a baked glyph
+// texture: it names controller buttons even on a phone with no controller, and swapping the
+// texture would need a texture-upload hook. Cover that row with the same three verbs written in
+// touch terms, using the icons that are actually on screen, so a prompt never tells a touch
+// player to press a button that does not exist.
+void DrawPromptLegend(ImDrawList& dl, const Atlas& atlas, bool sprites_ok, float w, float h,
+                      float alpha, ImFont* font, const LegendEntry* entries, int count) {
+  if (entries == nullptr || count <= 0) {
+    return;
+  }
+  const float a = std::clamp(alpha, 0.0f, 1.0f);
+  const float x0 = 0.190f * w;
+  const float x1 = 0.620f * w;
+  const float y0 = 0.842f * h;
+  const float y1 = 0.912f * h;
+  const ImVec2 p0(x0, y0);
+  const ImVec2 p1(x1, y1);
+  const float rounding = (y1 - y0) * 0.5f;
+  dl.AddRectFilled(p0, p1, IM_COL32(8, 12, 18, static_cast<int>(a * 236.0f)), rounding);
+  dl.AddRect(p0, p1, IM_COL32(150, 190, 230, static_cast<int>(a * 95.0f)), rounding, 0, 1.2f);
+
+  const float cy = (y0 + y1) * 0.5f;
+  const float icon_h = (y1 - y0) * 0.54f;
+  const float font_size = (y1 - y0) * 0.34f;
+  const float slot_w = (x1 - x0) / static_cast<float>(count);
+  const ImU32 text_col = IM_COL32(235, 242, 250, static_cast<int>(a * 255.0f));
+  for (int index = 0; index < count; ++index) {
+    const LegendEntry& entry = entries[index];
+    const sprites::Sprite* sprite = sprites_ok ? atlas.Find(entry.icon) : nullptr;
+    const ImVec2 text_size = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, entry.label);
+    const float icon_w =
+        sprite != nullptr ? icon_h * static_cast<float>(sprite->w) / static_cast<float>(sprite->h)
+                          : 0.0f;
+    const float gap = sprite != nullptr ? icon_h * 0.30f : 0.0f;
+    const float total = icon_w + gap + text_size.x;
+    const float start = x0 + slot_w * static_cast<float>(index) + (slot_w - total) * 0.5f;
+    if (sprite != nullptr) {
+      DrawSprite(dl, atlas, *sprite, start + icon_w * 0.5f, cy, icon_h, text_col);
+    }
+    dl.AddText(font, font_size, ImVec2(start + icon_w + gap, cy - text_size.y * 0.5f), text_col,
+               entry.label);
+  }
+}
+
 void DrawSectionHeader(const char* title) {
   ImGui::Spacing();
   ImGui::TextColored(ImVec4(0.55f, 0.78f, 1.0f, 1.0f), "%s", title);
@@ -452,6 +501,37 @@ void TouchOverlay::DrawContextUi(ImGuiIO& io, const DrawList& list) {
   }
 
   ImFont* font = ImGui::GetFont();
+
+  // Cover the title's baked controller-glyph row with the matching touch legend. Only while touch
+  // is the active modality: with a controller the title's own glyphs are the right ones. The
+  // entries come from the same pills that are drawn on the right, so the legend can never drift
+  // from what the touch UI actually does (or from the current menu's verbs).
+  if (list.modality == InputModality::kTouch &&
+      (list.ui_mode == wos::hooks::GameUiMode::kMenu ||
+       list.ui_mode == wos::hooks::GameUiMode::kLoading)) {
+    static constexpr const char* kLegendIds[] = {
+        "ui_menu_confirm", "ui_menu_back", "ui_menu_storage",
+        "ui_load_continue", "ui_load_back",
+    };
+    LegendEntry legend[3];
+    int legend_count = 0;
+    for (const char* id : kLegendIds) {
+      if (legend_count >= 3) {
+        break;
+      }
+      for (const UiPill& pill : list.ui_pills) {
+        if (pill.id == id && !pill.label.empty()) {
+          legend[legend_count].icon = pill.icon.c_str();
+          legend[legend_count].label = pill.label.c_str();
+          ++legend_count;
+          break;
+        }
+      }
+    }
+    DrawPromptLegend(dl, atlas_, sprites_ok, w, h, std::clamp(hud_alpha + 0.55f, 0.0f, 1.0f), font,
+                     legend, legend_count);
+  }
+
   for (const UiPill& pill : list.ui_pills) {
     const float cx = pill.nx * w;
     const float cy = pill.ny * h;
