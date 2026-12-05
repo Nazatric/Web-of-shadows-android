@@ -1,12 +1,15 @@
 #include "touch/state.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <string>
 
 #include "touch/controls.h"
 #include "touch/layout.h"
+#include "touch/log.h"
 
 namespace wos::touch {
 
@@ -43,6 +46,25 @@ bool PillContains(const UiPill& p, float nx, float ny) {
   const float pad_x = p.is_dpad ? std::max(0.032f, p.nw * 0.72f) : std::max(0.028f, p.nw * 0.62f);
   const float pad_y = p.is_dpad ? std::max(0.048f, p.nh * 0.74f) : std::max(0.040f, p.nh * 0.74f);
   return std::fabs(nx - p.nx) <= pad_x && std::fabs(ny - p.ny) <= pad_y;
+}
+
+// Pointer resolution, throttled so a fast player cannot flood the log: it answers "where did that
+// tap go?" for the next device run, which is what tells a missed hit-test from a dropped press.
+void LogPointer(const char* direction, wos::hooks::GameUiMode mode, std::string_view target,
+                int64_t now_ms) {
+  static std::atomic<int64_t> last_ms{0};
+  const int64_t previous = last_ms.load(std::memory_order_relaxed);
+  if (now_ms - previous < 150) {
+    return;
+  }
+  last_ms.store(now_ms, std::memory_order_relaxed);
+  std::string message = "touch: pointer ";
+  message += direction;
+  message += " in ";
+  message += wos::hooks::GameUiModeName(mode);
+  message += " -> ";
+  message += target.empty() ? std::string("nothing") : std::string(target);
+  ReportDiag(message);
 }
 
 }  // namespace
@@ -217,7 +239,10 @@ void ControlState::SetUiContext(wos::hooks::GameUiMode mode,
   guest_snapshot_ = snapshot;
   if (mode != ui_mode_) {
     ui_mode_ = mode;
-    ClearActiveTouchesLocked();
+    // Presses and pills are kept across the transition on purpose. Every menu tap that is accepted
+    // changes the UI mode, and clearing here used to drop the very press the title had not sampled
+    // yet, so players had to tap several times for one choice. Only a new window size or layout,
+    // which moves the controls under the fingers, discards active touches.
     if (mode != wos::hooks::GameUiMode::kCutscene) {
       cutscene_controls_until_ms_ = 0;
     }
@@ -234,6 +259,29 @@ void ControlState::SetUiContext(wos::hooks::GameUiMode mode,
 wos::hooks::GameUiMode ControlState::UiMode() const {
   std::lock_guard lock(mutex_);
   return ui_mode_;
+}
+
+void ControlState::NotifyTouchInput(int64_t now_ms) {
+  std::lock_guard lock(mutex_);
+  last_touch_ms_ = now_ms;
+  modality_ = InputModality::kTouch;
+}
+
+void ControlState::NotifyControllerInput(int64_t now_ms) {
+  std::lock_guard lock(mutex_);
+  last_controller_ms_ = now_ms;
+  // A hand resting on the screen wins: only switch to controller glyphs when the screen has been
+  // quiet for a moment, so stick drift on a paired pad cannot flip the prompts mid-touch.
+  if (modality_ == InputModality::kController || now_ms - last_touch_ms_ < 800) {
+    return;
+  }
+  modality_ = InputModality::kController;
+  ReportDiag("touch: input switched to controller prompts");
+}
+
+InputModality ControlState::Modality() const {
+  std::lock_guard lock(mutex_);
+  return modality_;
 }
 
 void ControlState::PulseButton(uint16_t button, int64_t duration_ms, int64_t now_ms) {
@@ -284,11 +332,17 @@ std::vector<UiPill> ControlState::BuildUiPillsLocked(int64_t now_ms) const {
 
   switch (ui_mode_) {
     case wos::hooks::GameUiMode::kStartScreen:
-      add("ui_start_prompt", "Tap anywhere to Start", "icon_game_start", kStart, 0.50f, 0.86f,
-          0.36f, 0.095f);
+      if (modality_ == InputModality::kController) {
+        add("ui_start_prompt", "Start", "icon_menu", kStart, 0.50f, 0.86f, 0.36f, 0.095f);
+      } else {
+        add("ui_start_prompt", "Tap anywhere to Start", "touch_tap", kStart, 0.50f, 0.86f, 0.36f,
+            0.095f);
+      }
       break;
     case wos::hooks::GameUiMode::kMenu: {
-      // Kenney directional D-pad at bottom-left for 100% menu/option/skill navigation.
+      const bool pad = modality_ == InputModality::kController;
+      // Directional hub: the same touch D-pad works with a tap or the physical D-pad, so its
+      // arrows stay in both modes.
       add("ui_menu_dp_up", "", "dpad_element_north", kDPadUp, 0.115f, 0.684f, 0.056f, 0.104f, true);
       add("ui_menu_dp_down", "", "dpad_element_south", kDPadDown, 0.115f, 0.876f, 0.056f, 0.104f,
           true);
@@ -301,27 +355,44 @@ std::vector<UiPill> ControlState::BuildUiPillsLocked(int64_t now_ms) const {
           guest_snapshot_.pause_widget_visible || guest_snapshot_.map_or_upgrade_visible ||
           (!guest_snapshot_.main_menu_visible && !guest_snapshot_.dialog_visible);
       if (show_tabs) {
-        add("ui_menu_tab_prev", "< Tab", "icon_prev", kLeftShoulder, 0.105f, 0.085f, 0.135f,
-            0.078f);
-        add("ui_menu_tab_next", "Tab >", "icon_next", kRightShoulder, 0.255f, 0.085f, 0.135f,
-            0.078f);
+        add("ui_menu_tab_prev", "< Tab", pad ? "icon_button_l" : "icon_prev", kLeftShoulder,
+            0.105f, 0.085f, 0.135f, 0.078f);
+        add("ui_menu_tab_next", "Tab >", pad ? "icon_button_r" : "icon_next", kRightShoulder,
+            0.255f, 0.085f, 0.135f, 0.078f);
       }
 
-      add("ui_menu_back", "Back", "icon_button_b", kB, 0.89f, 0.085f, 0.135f, 0.082f);
+      add("ui_menu_back", "Back", pad ? "icon_button_b" : "icon_back", kB, 0.89f, 0.085f, 0.135f,
+          0.082f);
       if (guest_snapshot_.main_menu_visible && guest_snapshot_.main_menu_subpage == 0) {
-        add("ui_menu_storage", "Storage", "icon_button_y", kY, 0.725f, 0.870f, 0.145f, 0.095f);
+        add("ui_menu_storage", "Storage", pad ? "icon_button_y" : "icon_save", kY, 0.725f, 0.870f,
+            0.145f, 0.095f);
       }
-      add("ui_menu_confirm", "Select", "icon_button_a", kA, 0.89f, 0.870f, 0.145f, 0.095f);
+      add("ui_menu_confirm", "Select", pad ? "icon_button_a" : "touch_tap", kA, 0.89f, 0.870f,
+          0.145f, 0.095f);
       break;
     }
-    case wos::hooks::GameUiMode::kCutscene:
+    case wos::hooks::GameUiMode::kCutscene: {
+      const bool pad = modality_ == InputModality::kController;
       // Always hit-testable in top-right so Skip/Pause works on tap 1 even if HUD was hidden.
-      add("ui_cutscene_skip", "Skip", "icon_skip", kA, 0.760f, 0.085f, 0.125f, 0.082f);
-      add("ui_cutscene_pause", "Pause", "icon_pause", kStart, 0.900f, 0.085f, 0.130f, 0.082f);
+      add("ui_cutscene_skip", "Skip", pad ? "icon_button_a" : "touch_tap_double", kA, 0.760f,
+          0.085f, 0.125f, 0.082f);
+      add("ui_cutscene_pause", "Pause", pad ? "icon_menu" : "icon_pause", kStart, 0.900f, 0.085f,
+          0.130f, 0.082f);
       break;
+    }
+    case wos::hooks::GameUiMode::kLoading: {
+      // The title's loading screen can sit on a "press a button" page (its own button-glyph
+      // textures do not always load). Keep confirm/back tappable here instead of swallowing every
+      // touch, which made the screen look frozen.
+      const bool pad = modality_ == InputModality::kController;
+      add("ui_load_continue", "Continue", pad ? "icon_button_a" : "touch_tap", kA, 0.885f, 0.862f,
+          0.155f, 0.100f);
+      add("ui_load_back", "Back", pad ? "icon_button_b" : "icon_back", kB, 0.885f, 0.090f, 0.140f,
+          0.086f);
+      break;
+    }
     case wos::hooks::GameUiMode::kUnknown:
     case wos::hooks::GameUiMode::kGameplay:
-    case wos::hooks::GameUiMode::kLoading:
       break;
   }
   return pills;
@@ -376,6 +447,12 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t no
     return;
   }
 
+  last_touch_ms_ = now_ms;
+  if (modality_ != InputModality::kTouch) {
+    modality_ = InputModality::kTouch;
+    ReportDiag("touch: input switched to touch prompts");
+  }
+
   const float nx = std::clamp(x / width_, 0.0f, 1.0f);
   const float ny = std::clamp(y / height_, 0.0f, 1.0f);
   if (!ui_blocker_.Empty() && ui_blocker_.Contains(nx, ny)) {
@@ -390,7 +467,8 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t no
   }
 
   if (ui_mode_ != wos::hooks::GameUiMode::kGameplay) {
-    if (ui_mode_ == wos::hooks::GameUiMode::kUnknown || ui_mode_ == wos::hooks::GameUiMode::kLoading) {
+    if (ui_mode_ == wos::hooks::GameUiMode::kUnknown) {
+      LogPointer("down", ui_mode_, "(ignored: no UI in this mode)", now_ms);
       return;
     }
     ui_active_.erase(pointer_id);
@@ -459,6 +537,8 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t no
       cutscene_controls_until_ms_ = now_ms + kCutsceneRevealMs;
       ptr.pill_id = "cutscene_reveal";
     }
+    LogPointer("down", ui_mode_,
+               ptr.pill_id.empty() ? std::string_view{} : std::string_view{ptr.pill_id}, now_ms);
     ui_active_.emplace(pointer_id, std::move(ptr));
     return;
   }
@@ -466,10 +546,12 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t no
   active_.erase(pointer_id);
   const Control* hit = HitTest(x, y);
   if (!hit) {
+    LogPointer("down", ui_mode_, "(miss)", now_ms);
     return;
   }
   // A stick takes one pointer at a time; a second finger on it is ignored.
   if (hit->IsStick() && stick_by_control_.count(hit->id)) {
+    LogPointer("down", ui_mode_, hit->id, now_ms);
     return;
   }
   Active a;
@@ -487,6 +569,7 @@ void ControlState::PointerDown(uint32_t pointer_id, float x, float y, int64_t no
   }
   active_.emplace(pointer_id, a);
   last_press_ms_[hit->id] = now_ms;
+  LogPointer("down", ui_mode_, hit->id, now_ms);
   if (a.stick) {
     stick_by_control_[hit->id] = static_cast<int>(pointer_id);
   } else {
@@ -619,6 +702,7 @@ void ControlState::PointerUp(uint32_t pointer_id, int64_t now_ms) {
   const Active a = it->second;
   active_.erase(it);
   last_press_ms_[a.control] = now_ms;
+  LogPointer("up", ui_mode_, a.control, now_ms);
   if (a.stick) {
     const Control* c = layout_.Find(a.control);
     if (c) {
@@ -636,6 +720,9 @@ void ControlState::PointerUp(uint32_t pointer_id, int64_t now_ms) {
       }
       if (reads == 0) {
         if (const Control* c = layout_.Find(a.control)) {
+          // A finger can lift between two title polls: keep the button asserted for one more read
+          // so a tap is never lost. Mode changes no longer clear this (SetUiContext keeps presses),
+          // which was the main reason a choice sometimes needed several taps.
           gameplay_latches_.push_back(GameplayLatch{
               .id = a.control,
               .button = c->button,
@@ -747,6 +834,7 @@ DrawList ControlState::SnapshotAt(int64_t now_ms) const {
   std::lock_guard lock(mutex_);
   DrawList list;
   list.ui_mode = ui_mode_;
+  list.modality = modality_;
   list.width = width_;
   list.height = height_;
   list.opacity = layout_.opacity;

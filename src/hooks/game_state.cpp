@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <fstream>
 #include <mutex>
 #include <optional>
+#include <string>
 
 #include <rex/kernel/guest_memory.h>
 #include <rex/kernel/title_runtime.h>
@@ -78,6 +81,32 @@ std::optional<uint32_t> ResolveOptionsStructPtr(const rex::kernel::GuestMemory& 
     return std::nullopt;
   }
   return *opts;
+}
+
+// Bytes this process has read/written through syscalls, from /proc/self/io. A loading screen that
+// keeps reading is working; one whose counts do not move is waiting on something else. Returns
+// {0, 0} where /proc is unavailable.
+struct ProcIo {
+  uint64_t read_chars = 0;
+  uint64_t write_chars = 0;
+};
+
+ProcIo SampleProcIo() noexcept {
+  ProcIo io;
+  std::ifstream file("/proc/self/io");
+  if (!file) {
+    return io;
+  }
+  std::string key;
+  uint64_t value = 0;
+  while (file >> key >> value) {
+    if (key == "rchar:") {
+      io.read_chars = value;
+    } else if (key == "wchar:") {
+      io.write_chars = value;
+    }
+  }
+  return io;
 }
 
 }  // namespace
@@ -290,6 +319,39 @@ void RefreshProcessGameState() noexcept {
         next.game_load_state, next.game_sub_state, next.game_mission_state, next.world_ready_byte,
         next.world_busy_nodes, next.fe_load_flag_a, next.fe_load_flag_b, next.fe_load_mask,
         next.game_ptr);
+  }
+
+  // While the title sits on a loading screen, report once a second even when no guest field
+  // changes: the process I/O counters tell apart "still streaming level data" (rchar climbing)
+  // from "waiting on something that never completes" (rchar flat). Without this the log stops at
+  // the first loading frame and the next run cannot tell the two apart.
+  if (next_mode == GameUiMode::kLoading) {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point loading_since{};
+    static clock::time_point last_report{};
+    const clock::time_point now = clock::now();
+    if (prev_mode != GameUiMode::kLoading) {
+      loading_since = now;
+      last_report = clock::time_point{};
+    }
+    if (now - last_report >= std::chrono::seconds(1)) {
+      const auto held_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(now - loading_since).count();
+      const ProcIo io = SampleProcIo();
+      static ProcIo last_io{};
+      static bool have_last_io = false;
+      const uint64_t read_delta = have_last_io ? io.read_chars - last_io.read_chars : 0;
+      const uint64_t write_delta = have_last_io ? io.write_chars - last_io.write_chars : 0;
+      last_io = io;
+      have_last_io = true;
+      last_report = now;
+      REXLOG_INFO(
+          "wos: loading {} ms: state={} sub={} mission={} world_ready={} busy_nodes={} "
+          "fe_flags={}/{} mask=0x{:X} io_read+={} io_write+={}",
+          held_ms, next.game_load_state, next.game_sub_state, next.game_mission_state,
+          next.world_ready_byte, next.world_busy_nodes, next.fe_load_flag_a, next.fe_load_flag_b,
+          next.fe_load_mask, read_delta, write_delta);
+    }
   }
 }
 

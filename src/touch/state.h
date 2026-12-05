@@ -19,6 +19,12 @@
 
 namespace wos::touch {
 
+/** Which input the player reached for last: shapes the glyphs and wording of the contextual UI. */
+enum class InputModality : uint8_t {
+  kTouch = 0,
+  kController = 1,
+};
+
 struct PadState {
   uint16_t buttons = 0;
   uint8_t left_trigger = 0;
@@ -61,6 +67,7 @@ struct DrawList {
   std::vector<DrawItem> items;
   std::vector<UiPill> ui_pills;
   wos::hooks::GameUiMode ui_mode = wos::hooks::GameUiMode::kGameplay;
+  InputModality modality = InputModality::kTouch;
   bool cutscene_hud_visible = false;
   float cutscene_hud_alpha = 0.0f;
   bool start_ripple_active = false;
@@ -105,6 +112,12 @@ class ControlState {
   void SetUiContext(wos::hooks::GameUiMode mode, const wos::hooks::GuestSnapshot& snapshot,
                     int64_t now_ms = NowMs());
   wos::hooks::GameUiMode UiMode() const;
+
+  /** Records that the player just touched the screen (switch glyphs to touch prompts). */
+  void NotifyTouchInput(int64_t now_ms = NowMs());
+  /** Records that a physical controller reported input (switch glyphs to controller prompts). */
+  void NotifyControllerInput(int64_t now_ms = NowMs());
+  InputModality Modality() const;
 
   /** The window size in physical pixels, which the pointer coordinates are in. */
   void SetWindowSize(float width, float height);
@@ -206,6 +219,9 @@ class ControlState {
   Zone ui_blocker_{};
   wos::hooks::GameUiMode ui_mode_ = wos::hooks::GameUiMode::kGameplay;
   wos::hooks::GuestSnapshot guest_snapshot_{};
+  InputModality modality_ = InputModality::kTouch;
+  int64_t last_touch_ms_ = 0;
+  int64_t last_controller_ms_ = 0;
   int64_t cutscene_controls_until_ms_ = 0;
   int64_t start_ripple_until_ms_ = 0;
   float start_ripple_nx_ = 0.5f;

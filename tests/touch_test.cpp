@@ -462,16 +462,30 @@ void TestContextUiModes() {
     Check(state.ReadAt(8740).buttons == kStart, "tapping Pause pill pulses kStart");
   }
 
-  // 4. Loading / black curtain mode: no pills shown, touches ignored.
+  // 4. Loading mode: the title's loading screen can wait on a button, so confirm/back stay
+  //    tappable instead of swallowing every touch.
   GuestSnapshot load_snap{};
   load_snap.memory_ready = true;
   load_snap.frontend_ptr = 0x40100000u;
   load_snap.frontend_state = 5;
   state.SetUiContext(GameUiMode::kLoading, load_snap, 9000);
-  Check(state.SnapshotAt(9000).ui_pills.empty(), "kLoading hides all UI pills");
+  const auto load_pills = state.SnapshotAt(9000).ui_pills;
+  Check(load_pills.size() == 2, "kLoading offers Continue and Back");
+  const UiPill* continue_pill = nullptr;
+  for (const UiPill& p : load_pills) {
+    if (p.id == "ui_load_continue") {
+      continue_pill = &p;
+    }
+  }
+  Check(continue_pill != nullptr && continue_pill->button == kA, "Continue pill maps to A");
   state.PointerDown(8, 0.50f * w, 0.50f * h, 9010);
   state.PointerUp(8, 9030);
-  Check(state.ReadAt(9035).buttons == 0, "kLoading ignores stray taps");
+  Check(state.ReadAt(9035).buttons == 0, "kLoading ignores taps away from the pills");
+  if (continue_pill) {
+    state.PointerDown(9, continue_pill->nx * w, continue_pill->ny * h, 9050);
+    state.PointerUp(9, 9060);
+    Check(state.ReadAt(9070).buttons == kA, "tapping Continue on the loading screen presses A");
+  }
 }
 
 void TestResponsiveTapsAndMenuHub() {

@@ -6,6 +6,7 @@
 #include <rex/logging/log_category.h>
 
 #include "touch/driver.h"
+#include "touch/log.h"
 
 namespace wos::touch {
 
@@ -29,6 +30,8 @@ rex::Result<void> TouchInputModule::Connect(rex::IInterfaceFactory&) { return re
 void TouchInputModule::Disconnect() {}
 
 rex::Result<void> TouchInputModule::Init() {
+  // Route the touch model's diagnostics into the emulator log (the unit tests leave it unset).
+  Diag() = [](std::string_view message) { REXLOG_INFO("{}", message); };
   REXLOG_INFO("touch: module ready, driver '{}' in hid.drivers", kDriverName);
   return rex::Ok();
 }

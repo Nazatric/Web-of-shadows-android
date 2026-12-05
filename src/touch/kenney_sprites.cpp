@@ -4,12 +4,12 @@
 namespace wos::touch::sprites {
 
 extern const uint32_t kAtlasWidth = 4096;
-extern const uint32_t kAtlasHeight = 3880;
+extern const uint32_t kAtlasHeight = 4140;
 
 // Pixel rectangles in kenney_atlas.png; {0, 0} is the top left.
 constexpr Sprite kSprites[] = {
-    {"button_bean", 2812, 3624, 256, 168},
-    {"button_bean_highlight", 3072, 3624, 256, 168},
+    {"button_bean", 1252, 3884, 256, 168},
+    {"button_bean_highlight", 1512, 3884, 256, 168},
     {"button_circle", 2580, 2064, 256, 256},
     {"button_circle_highlight", 2840, 2064, 256, 256},
     {"button_circle_wide", 2324, 1548, 512, 256},
@@ -18,8 +18,8 @@ constexpr Sprite kSprites[] = {
     {"button_diamond_highlight", 3360, 2064, 256, 256},
     {"button_diamond_highlight_wide", 3356, 1548, 512, 256},
     {"button_diamond_wide", 0, 2064, 512, 256},
-    {"button_hexagon", 2340, 3624, 232, 256},
-    {"button_hexagon_highlight", 2576, 3624, 232, 256},
+    {"button_hexagon", 780, 3884, 232, 256},
+    {"button_hexagon_highlight", 1016, 3884, 232, 256},
     {"button_hexagon_wide", 516, 2064, 512, 256},
     {"button_hexagon_wide_highlight", 1032, 2064, 512, 256},
     {"button_square", 3620, 2064, 256, 256},
@@ -135,6 +135,15 @@ constexpr Sprite kSprites[] = {
     {"joystick_square_pad_c", 0, 1548, 512, 512},
     {"joystick_square_pad_d", 516, 1548, 512, 512},
     {"joystick_square_pad_highlight", 1032, 1548, 512, 512},
+    {"touch_hand_open", 2340, 3624, 256, 256},
+    {"touch_swipe_down", 2600, 3624, 256, 256},
+    {"touch_swipe_left", 2860, 3624, 256, 256},
+    {"touch_swipe_right", 3120, 3624, 256, 256},
+    {"touch_swipe_up", 3380, 3624, 256, 256},
+    {"touch_tap", 3640, 3624, 256, 256},
+    {"touch_tap_double", 0, 3884, 256, 256},
+    {"touch_tap_hold", 260, 3884, 256, 256},
+    {"touch_two", 520, 3884, 256, 256},
 };
 
 std::span<const Sprite> All() { return kSprites; }

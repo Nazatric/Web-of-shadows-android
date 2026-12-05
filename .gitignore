@@ -46,6 +46,9 @@ LOGS/
 # Encrypted title archive used by CI (see BUILDING.md)
 wos-game.tar.enc
 
+# Local research notes kept in the workspace, not part of the port.
+Gemini 4hydrogen memories.md
+
 # IDE / OS
 .idea/
 .vscode/

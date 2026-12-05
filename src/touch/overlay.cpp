@@ -364,8 +364,7 @@ bool TouchOverlay::Draw(ImGuiIO& io) {
     }
     if (logical.ui_mode == wos::hooks::GameUiMode::kGameplay) {
       DrawControls(io, logical);
-    } else if (logical.ui_mode != wos::hooks::GameUiMode::kLoading &&
-               logical.ui_mode != wos::hooks::GameUiMode::kUnknown) {
+    } else if (logical.ui_mode != wos::hooks::GameUiMode::kUnknown) {
       DrawContextUi(io, logical);
     }
   }

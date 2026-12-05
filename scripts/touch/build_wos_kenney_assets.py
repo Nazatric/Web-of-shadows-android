@@ -718,6 +718,17 @@ def main() -> None:
     with zipfile.ZipFile(IP_ZIP) as z_ip:
         ip_map = {
             "Generic/Vector/generic_button_finger.svg": "icon_game_start.png",
+            # Real touch gestures for the touch-mode contextual prompts: a finger tap for select,
+            # a double tap for skip, a held finger, and one-finger swipes for navigation hints.
+            "Touch/Vector/touch_tap.svg": "touch_tap.png",
+            "Touch/Vector/touch_tap_double.svg": "touch_tap_double.png",
+            "Touch/Vector/touch_tap_hold.svg": "touch_tap_hold.png",
+            "Touch/Vector/touch_swipe_left.svg": "touch_swipe_left.png",
+            "Touch/Vector/touch_swipe_right.svg": "touch_swipe_right.png",
+            "Touch/Vector/touch_swipe_up.svg": "touch_swipe_up.png",
+            "Touch/Vector/touch_swipe_down.svg": "touch_swipe_down.png",
+            "Touch/Vector/touch_hand_open.svg": "touch_hand_open.png",
+            "Touch/Vector/touch_two.svg": "touch_two.png",
         }
         for src, dst in ip_map.items():
             w, h, rgba = rasterize_svg_bytes(z_ip.read(src), fit_square=256)

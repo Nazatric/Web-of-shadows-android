@@ -74,6 +74,12 @@ rex::Result<rex::hid::PadState> TouchInputDriver::GetDeviceState(rex::hid::PadDe
                                           "the loose controller bridge is inactive");
     }
     const auto reading = wos::hid_bridge::LooseGamepad().Read();
+    if (reading.buttons != 0 || reading.left_trigger != 0 || reading.right_trigger != 0 ||
+        reading.thumb_lx != 0 || reading.thumb_ly != 0 || reading.thumb_rx != 0 ||
+        reading.thumb_ry != 0) {
+      // Real pad activity: the contextual UI should show controller glyphs ("A", "B") from now on.
+      Controls().NotifyControllerInput();
+    }
     rex::hid::PadState pad;
     pad.buttons = reading.buttons;
     pad.left_trigger = reading.left_trigger;
